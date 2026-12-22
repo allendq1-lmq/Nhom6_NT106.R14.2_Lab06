@@ -12,6 +12,5 @@ static class Program
         // see https://aka.ms/applicationconfiguration.
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm());
-        Application.Run(new EntClinic.Client.F5.F5LauncherForm());
     }    
 }

@@ -58,9 +58,12 @@ public partial class MainForm : Form
         LaunchWindow(new Room1Form(ServerHost, ServerPort, id), id);
     }
 
-    private void btnOpenRoom2_Click(object? sender, EventArgs e) => ShowF5Placeholder("Phòng 2 — Đo thính lực (Room2Form)");
-    private void btnOpenRoom3_Click(object? sender, EventArgs e) => ShowF5Placeholder("Phòng 3 — Nội soi (Room3Form)");
-    private void btnOpenPharmacy_Click(object? sender, EventArgs e) => ShowF5Placeholder("Phòng 4 — Quầy thuốc (PharmacyForm)");
+    private void btnOpenRoom2_Click(object? sender, EventArgs e) =>
+        LaunchWindow(new F5.Room2AudiometryForm(ServerHost, ServerPort), "ROOM2-AUDIO");
+    private void btnOpenRoom3_Click(object? sender, EventArgs e) =>
+        LaunchWindow(new F5.Room3EndoscopyForm(ServerHost, ServerPort), "ROOM3-ENDO");
+    private void btnOpenPharmacy_Click(object? sender, EventArgs e) =>
+        LaunchWindow(new F5.Room4PharmacyForm(ServerHost, ServerPort), "ROOM4-PHARMACY");
 
     private void LaunchWindow(Form form, string id)
     {
