@@ -2,8 +2,6 @@
 
 Kho lưu trữ (repository) dùng để quản lý mã nguồn và tài liệu cho **Bài thực hành số 6** môn **Lập trình mạng căn bản (NT106.R14.2)**.
 
-> **Lưu ý:** File `DeA - LTMCB.pdf` hiện tại chỉ là đề tham khảo của lớp `.1`. Nội dung chi tiết về đề tài, kiến trúc và cách chạy sẽ được cập nhật khi nhóm nhận đề chính thức.
-
 ## Thành viên nhóm
 
 | STT | MSSV | Họ và tên | GitHub |
@@ -12,7 +10,7 @@ Kho lưu trữ (repository) dùng để quản lý mã nguồn và tài liệu c
 | 2 | 25520966 | Vũ Tuấn Kiệt | [@tunkiet1306-design](https://github.com/tunkiet1306-design) |
 | 3 | 25520503 | Lưu Kiện Hào | [@kienhao336](https://github.com/kienhao336) |
 | 4 | 25520459 | Trần Lê Hoàng Gia | [@GiaTranLeHoang](https://github.com/GiaTranLeHoang) |
-| 5 | 25520632 | Ngô Quốc Hưng | `ngoquochung1407_code` *(cần kiểm tra lại dấu `-` / `_` nếu mời vào repo)* |
+| 5 | 25520632 | Ngô Quốc Hưng | `ngoquochung1407_code` |
 
 ## Quy ước làm việc với Git
 
