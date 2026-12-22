@@ -1,5 +1,6 @@
 ﻿using System.Net;
 using EntClinic.Server;
+using EntClinic.Server.Database;
 
 IPAddress bindAddress = IPAddress.Any;
 int port = 5000;
@@ -35,6 +36,10 @@ var options = new ServerOptions
 
 using var repository = new SqliteClinicRepository(options.DatabasePath);
 await repository.InitializeAsync();
+
+var recoveryService = new QueueRecoveryService(repository);
+QueueRecoveryReport recoveryReport = await recoveryService.RecoverAsync();
+Console.WriteLine(QueueRecoveryService.FormatConsoleSummary(recoveryReport));
 
 await using var server = new EntTcpServer(options, repository);
 await server.StartAsync();

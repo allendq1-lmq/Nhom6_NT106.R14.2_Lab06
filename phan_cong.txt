@@ -24,8 +24,8 @@ DANH SÁCH THÀNH VIÊN & PHÂN CÔNG
 3. Lưu Kiện Hào
    - MSSV: 25520503
    - GitHub: kienhao336
-   - Phần việc phụ trách: [Chưa phân công]
-   - Ghi chú:
+   - Phần việc phụ trách: F3 - Database Schema, Persistence & Crash Recovery (D4, D5, D7)
+   - Ghi chú: Nhánh feat/f3-database-recovery — Thiết kế CSDL SQLite (WAL + FULL + FK + UNIQUE), lưu vị trí hàng đợi bền vững & khôi phục sau tắt cứng (D4), giao dịch idempotent (D5), lưu metadata nội soi/thính lực đồ & lịch sử khám (D6), script SQL kiểm chứng D4/D5/D7.
 
 4. Trần Lê Hoàng Gia
    - MSSV: 25520459
