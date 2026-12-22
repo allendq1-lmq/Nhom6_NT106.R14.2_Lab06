@@ -6,10 +6,6 @@ using EntClinic.Protocol;
 
 namespace EntClinic.Server;
 
-/// <summary>
-/// Manages asynchronous chunked file uploads on disk with SHA-256 integrity verification
-/// and safe path sanitization (preventing path traversal and unbounded disk writes).
-/// </summary>
 public sealed class FileTransferManager
 {
     private readonly string _storageRoot;
@@ -168,7 +164,7 @@ public sealed class FileTransferManager
                 FileSize: session.TotalSize,
                 Sha256: actualSha,
                 UploadedAtUtc: DateTimeOffset.UtcNow);
-
+            //hello
             try
             {
                 await _repository.SaveFileMetadataAsync(result, cancellationToken).ConfigureAwait(false);
