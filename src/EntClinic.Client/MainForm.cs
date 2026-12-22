@@ -4,189 +4,87 @@ namespace EntClinic.Client;
 
 public partial class MainForm : Form
 {
-    private readonly NetClient _client = new($"CLIENT-{Environment.MachineName}");
+    private int _receptionSeq;
+    private int _room1Seq;
 
     public MainForm()
     {
         InitializeComponent();
-        _client.ConnectionStateChanged += OnConnectionStateChanged;
-        _client.EventReceived += OnServerEventReceived;
     }
 
-    private async void btnConnect_Click(object? sender, EventArgs e)
-    {
-        await ToggleConnectionAsync();
-    }
+    private string ServerHost => txtHost.Text.Trim();
+    private int ServerPort => (int)numPort.Value;
 
     private async void btnPing_Click(object? sender, EventArgs e)
     {
-        await SendPingAsync();
-    }
-
-    private async void btnUpload_Click(object? sender, EventArgs e)
-    {
-        await UploadSelectedFileAsync();
-    }
-
-    private async void MainForm_FormClosing(object? sender, FormClosingEventArgs e)
-    {
-        _client.ConnectionStateChanged -= OnConnectionStateChanged;
-        _client.EventReceived -= OnServerEventReceived;
-        await _client.DisposeAsync();
-    }
-
-    private async Task ToggleConnectionAsync()
-    {
-        btnConnect.Enabled = false;
-        try
+        if (string.IsNullOrWhiteSpace(ServerHost))
         {
-            if (_client.IsConnected)
-            {
-                await _client.DisconnectAsync();
-            }
-            else
-            {
-                string host = txtHost.Text.Trim();
-                int port = (int)numPort.Value;
-                await _client.ConnectAsync(host, port);
-                AppendLog($"Đã kết nối thành công tới {host}:{port}");
-            }
+            MessageBox.Show(this, "Vui lòng nhập Server IP.", "Thiếu thông tin", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
         }
-        catch (Exception ex)
-        {
-            AppendLog($"Lỗi kết nối: {ex.Message}");
-        }
-        finally
-        {
-            if (!IsDisposed)
-            {
-                btnConnect.Enabled = true;
-                UpdateActionButtons(_client.IsConnected);
-            }
-        }
-    }
 
-    private async Task SendPingAsync()
-    {
         btnPing.Enabled = false;
         try
         {
-            string reqId = Guid.NewGuid().ToString("N");
-            CommandResponse res = await _client.SendCommandAsync(ProtocolActions.Ping, clientRequestId: reqId);
+            await using var pingClient = new NetClient($"LAUNCHER-{Environment.MachineName}");
+            await pingClient.ConnectAsync(ServerHost, ServerPort);
+            CommandResponse res = await pingClient.SendCommandAsync(ProtocolActions.Ping);
             AppendLog(res.Ok
-                ? $"[PING OK] req={reqId[..8]} data={res.Data}"
+                ? $"[PING OK] {ServerHost}:{ServerPort} -> {res.Data}"
                 : $"[PING ERR] [{res.ErrorCode}] {res.ErrorMessage}");
         }
         catch (Exception ex)
         {
-            AppendLog($"Lỗi gửi PING: {ex.Message}");
+            AppendLog($"[PING FAIL] {ServerHost}:{ServerPort} -> {ex.Message}");
         }
         finally
         {
             if (!IsDisposed)
             {
-                btnPing.Enabled = _client.IsConnected;
+                btnPing.Enabled = true;
             }
         }
     }
 
-    private async Task UploadSelectedFileAsync()
+    private void btnOpenReception_Click(object? sender, EventArgs e)
     {
-        using var dialog = new OpenFileDialog
-        {
-            Title = "Chọn tệp ảnh nội soi / thính lực đồ",
-            Filter = "All files (*.*)|*.*"
-        };
+        string id = $"RECEPTION-{++_receptionSeq}";
+        LaunchWindow(new ReceptionForm(ServerHost, ServerPort, id), id);
+    }
 
-        if (dialog.ShowDialog(this) != DialogResult.OK)
+    private void btnOpenRoom1_Click(object? sender, EventArgs e)
+    {
+        string id = $"ROOM1-{++_room1Seq}";
+        LaunchWindow(new Room1Form(ServerHost, ServerPort, id), id);
+    }
+
+    private void btnOpenRoom2_Click(object? sender, EventArgs e) => ShowF5Placeholder("Phòng 2 — Đo thính lực (Room2Form)");
+    private void btnOpenRoom3_Click(object? sender, EventArgs e) => ShowF5Placeholder("Phòng 3 — Nội soi (Room3Form)");
+    private void btnOpenPharmacy_Click(object? sender, EventArgs e) => ShowF5Placeholder("Phòng 4 — Quầy thuốc (PharmacyForm)");
+
+    private void LaunchWindow(Form form, string id)
+    {
+        if (string.IsNullOrWhiteSpace(ServerHost))
         {
+            form.Dispose();
+            MessageBox.Show(this, "Vui lòng nhập Server IP trước khi mở cửa sổ.", "Thiếu IP", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
-        btnUpload.Enabled = false;
-        progressUpload.Value = 0;
-        var progress = new Progress<double>(pct =>
-        {
-            if (!IsDisposed)
-            {
-                progressUpload.Value = Math.Clamp((int)Math.Round(pct), 0, 100);
-            }
-        });
-
-        try
-        {
-            AppendLog($"Đang tải tệp: {Path.GetFileName(dialog.FileName)}...");
-            FileUploadResult result = await _client.UploadFileAsync(
-                dialog.FileName,
-                visitId: "DEMO-VISIT",
-                fileCategory: "endoscopy",
-                progress: progress);
-            AppendLog($"[UPLOAD OK] fileId={result.FileId} size={result.FileSize} sha256={result.Sha256}");
-        }
-        catch (Exception ex)
-        {
-            AppendLog($"Lỗi upload: {ex.Message}");
-        }
-        finally
-        {
-            if (!IsDisposed)
-            {
-                btnUpload.Enabled = _client.IsConnected;
-            }
-        }
+        form.Show(this);
+        AppendLog($"Đã mở cửa sổ {id} -> {ServerHost}:{ServerPort}");
     }
 
-    private void OnConnectionStateChanged(bool connected, string message)
+    private void ShowF5Placeholder(string title)
     {
-        SafeUiInvoke(() =>
-        {
-            lblStatus.Text = $"Trạng thái: {message}";
-            UpdateActionButtons(connected);
-            AppendLog(message);
-        });
+        MessageBox.Show(
+            this,
+            $"Chỗ gắn sẵn cho thành viên F5: {title}.\nSử dụng chung NetClient và Server IP:Port từ Launcher này.",
+            "F5 Slot Ready",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Information);
     }
 
-    private void OnServerEventReceived(ServerEvent evt)
-    {
-        SafeUiInvoke(() => AppendLog($"[EVENT {evt.EventType}] {evt.Data}"));
-    }
-
-    private void SafeUiInvoke(Action action)
-    {
-        if (IsDisposed || !IsHandleCreated)
-        {
-            return;
-        }
-
-        try
-        {
-            BeginInvoke(() =>
-            {
-                if (!IsDisposed)
-                {
-                    action();
-                }
-            });
-        }
-        catch (ObjectDisposedException)
-        {
-            // Form closing during background callback.
-        }
-        catch (InvalidOperationException)
-        {
-            // Handle destroyed between check and BeginInvoke.
-        }
-    }
-
-    private void UpdateActionButtons(bool connected)
-    {
-        btnConnect.Text = connected ? "Ngắt kết nối" : "Kết nối";
-        btnPing.Enabled = connected;
-        btnUpload.Enabled = connected;
-    }
-
-    private void AppendLog(string text)
-    {
+    private void AppendLog(string text) =>
         txtLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}{Environment.NewLine}");
-    }
 }
