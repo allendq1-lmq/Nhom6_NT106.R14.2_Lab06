@@ -1,0 +1,47 @@
+BẢNG PHÂN CÔNG CÔNG VIỆC - NHÓM 6
+Môn học: Lập trình mạng căn bản (NT106.R14.2)
+Bài thực hành: Lab 06
+Ngày cập nhật: 2026-12-22
+Lưu ý: Cập nhật đầy đủ ai làm phần nào trước khi nộp sau buổi demo.
+       (Đề DeA - LTMCB.pdf hiện chỉ là đề tham khảo của nhóm .1)
+
+====================================================================
+DANH SÁCH THÀNH VIÊN & PHÂN CÔNG
+====================================================================
+
+1. Lê Minh Quân
+   - MSSV: 25521492
+   - GitHub: allendq1-lmq
+   - Phần việc phụ trách: [Chưa phân công]
+   - Ghi chú:
+
+2. Vũ Tuấn Kiệt
+   - MSSV: 25520966
+   - GitHub: tunkiet1306-design
+   - Phần việc phụ trách: [Chưa phân công]
+   - Ghi chú:
+
+3. Lưu Kiện Hào
+   - MSSV: 25520503
+   - GitHub: kienhao336
+   - Phần việc phụ trách: [Chưa phân công]
+   - Ghi chú:
+
+4. Trần Lê Hoàng Gia
+   - MSSV: 25520459
+   - GitHub: GiaTranLeHoang
+   - Phần việc phụ trách: [Chưa phân công]
+   - Ghi chú:
+
+5. Ngô Quốc Hưng
+   - MSSV: 25520632
+   - GitHub: ngoquochung1407_code (kiểm tra lại username GitHub thực tế)
+   - Phần việc phụ trách: [Chưa phân công]
+   - Ghi chú:
+
+====================================================================
+YÊU CẦU NỘP BÀI (THEO ĐỀ THAM KHẢO DeA - LTMCB.pdf)
+====================================================================
+- Mã nguồn trên một Git repository, có lịch sử commit của tất cả thành viên.
+- Bảng phân công: ai làm phần nào. Nộp sau buổi demo, không sửa được sau khi hết buổi thực hành.
+- Nếu có xử lý xung đột (như kịch bản D4 trong đề tham khảo): công bố rõ luật xử lý trong đặc tả.
