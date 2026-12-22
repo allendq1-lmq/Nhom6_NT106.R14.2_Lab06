@@ -1,47 +1,92 @@
 BẢNG PHÂN CÔNG CÔNG VIỆC - NHÓM 6
 Môn học: Lập trình mạng căn bản (NT106.R14.2)
-Bài thực hành: Lab 06
+Đề tài: Đề B - Hệ thống quản lý phòng khám Tai Mũi Họng (ENT Clinic)
+Repository: https://github.com/allendq1-lmq/Nhom6_NT106.R14.2_Lab06
 Ngày cập nhật: 2026-12-22
-Lưu ý: Cập nhật đầy đủ ai làm phần nào trước khi nộp sau buổi demo.
-       (Đề DeA - LTMCB.pdf hiện chỉ là đề tham khảo của nhóm .1)
 
 ====================================================================
-DANH SÁCH THÀNH VIÊN & PHÂN CÔNG
+DANH SÁCH THÀNH VIÊN & PHÂN CÔNG THEO CHỨC NĂNG (F1 -> F5)
 ====================================================================
 
 1. Lê Minh Quân
    - MSSV: 25521492
    - GitHub: allendq1-lmq
-   - Phần việc phụ trách: [Chưa phân công]
-   - Ghi chú:
+   - Vai trò: F1 - TCP Server Core, Custom Framing, File Transfer & Idempotency (D5, D6)
+   - Branch / PR: feat/f1-tcp-server-protocol, branch-cua-quan (PR #1, #2, #3)
+   - Trạng thái: Hoàn thành (đã merge vào main)
+   - Công việc thực hiện:
+     + Khởi tạo solution EntClinic.sln (Protocol, Server, Client, Tests) và EntClinic.slnLaunch.
+     + Cài đặt custom TCP framing [4B BE Length][1B MsgType][Payload] trên System.Net.Sockets thuần,
+       xử lý sticky packet và partial read (FrameCodec, MsgType, PacketFrame, Sha256Helper).
+     + Dựng TCP Server đa luồng/async (EntTcpServer), quản lý phiên ConcurrentDictionary,
+       broadcast sự kiện real-time (0x03) tự dọn client lỗi.
+     + Cài đặt upload file chunk 64 KB bất đồng bộ + kiểm tra mã băm SHA-256 trên đĩa (FileTransferManager)
+       đảm bảo không block luồng gọi số (D6).
+     + Thiết lập IdempotencyLogs + transaction SQLite chống trùng số thứ tự (D5) và khung NetClient ban đầu.
+     + Viết tài liệu bàn giao docs/PROTOCOL_CONTRACT.md và bộ test Framing / D5 / D6.
 
 2. Vũ Tuấn Kiệt
    - MSSV: 25520966
    - GitHub: tunkiet1306-design
-   - Phần việc phụ trách: [Chưa phân công]
-   - Ghi chú:
+   - Vai trò: F2 - Queue Scheduling Engine, State Machine & Spec (D1, D2, D3, D7)
+   - Branch / PR: feat/f2-queue-scheduler (PR #7)
+   - Trạng thái: Hoàn thành (đã merge vào main)
+   - Công việc thực hiện:
+     + Thiết kế và công bố luật hàng đợi có cam kết số cho D1 (có hẹn vs vãng lai) và D2
+       (quay lại Phòng 1 sau đo thính lực/nội soi) tại docs/QUEUE_SCHEDULING_SPEC.md.
+     + Cài đặt PatientStateMachine và QueueSchedulerRules cho đầy đủ 7 trạng thái hợp lệ.
+     + Xử lý điều hướng vào thẳng Phòng 2/3 khi có chỉ định cũ, từ chối chỉ định trùng (D3)
+       và từ chối phát thuốc cho người chưa có toa (D7).
+     + Tích hợp các action hàng đợi vào EntTcpServer, QueueProtocolDtos và bổ sung bộ test
+       QueueSchedulerRulesTests, PatientStateMachineTests, ClinicWorkflowIntegrationTests.
 
 3. Lưu Kiện Hào
    - MSSV: 25520503
    - GitHub: kienhao336
-   - Phần việc phụ trách: F3 - Database Schema, Persistence & Crash Recovery (D4, D5, D7)
-   - Ghi chú: Nhánh feat/f3-database-recovery — Thiết kế CSDL SQLite (WAL + FULL + FK + UNIQUE), lưu vị trí hàng đợi bền vững & khôi phục sau tắt cứng (D4), giao dịch idempotent (D5), lưu metadata nội soi/thính lực đồ & lịch sử khám (D6), script SQL kiểm chứng D4/D5/D7.
+   - Vai trò: F3 - Database Schema, Persistence & Crash Recovery (D4, D5, D7)
+   - Branch / PR: hao's-branch-database-recovery (PR #4)
+   - Trạng thái: Hoàn thành (đã merge vào main)
+   - Công việc thực hiện:
+     + Thiết kế CSDL SQLite (WAL + synchronous=FULL + Foreign Key + UNIQUE constraints)
+       gồm ClinicSchema.cs, ClinicEntities.cs và docs/DATABASE_CONTRACT.md.
+     + Cài đặt QueueRecoveryService.cs lưu bền vững trạng thái & vị trí hàng đợi để khôi phục
+       đúng sau khi tắt cứng máy chủ bằng Task Manager (D4).
+     + Lưu metadata ảnh nội soi/thính lực đồ, lịch sử nhiều lần khám (D6) và giao dịch idempotent (D5).
+     + Viết các script SQL kiểm chứng demo: verify_d4_recovery.sql, verify_d5_idempotency.sql,
+       verify_d7_summary.sql và bộ test DatabaseRecoveryTests.cs.
 
 4. Trần Lê Hoàng Gia
    - MSSV: 25520459
    - GitHub: GiaTranLeHoang
-   - Phần việc phụ trách: [Chưa phân công]
-   - Ghi chú:
+   - Vai trò: F4 - Client Quầy nhận bệnh & Phòng 1 (Bác sĩ khám) + NetClient nâng cấp (D1, D2, D3, D5, D6)
+   - Branch / PR: gia's-branch (PR #5)
+   - Trạng thái: Hoàn thành (đã merge vào main)
+   - Công việc thực hiện:
+     + Xây dựng MainForm (Launcher), ReceptionForm (Quầy nhận bệnh: hồ sơ cũ/mới, có hẹn/vãng lai,
+       nút test đăng ký 10 bệnh nhân cho D5) và Room1Form (Phòng 1: gọi số, xem lịch sử nhiều lần khám,
+       chỉ định P2/P3, kê toa thuốc).
+     + Nâng cấp NetClient (auto-reconnect cho D4, gộp click/retry idempotent cho D5, timeout socket)
+       và bổ sung ClinicContractDtos.cs, UiHelpers.cs.
+     + Viết bộ test ClientReliabilityTests.cs.
 
 5. Ngô Quốc Hưng
    - MSSV: 25520632
-   - GitHub: ngoquochung1407_code (kiểm tra lại username GitHub thực tế)
-   - Phần việc phụ trách: [Chưa phân công]
-   - Ghi chú:
+   - GitHub: ngoquochung1407-code
+   - Vai trò: F5 - Client Phòng 2, Phòng 3, Phòng 4 (Quầy thuốc) & Demo Sample (D2, D3, D6, D7)
+   - Branch / PR: Hung-branch (PR #8)
+   - Trạng thái: Hoàn thành (đã merge vào main)
+   - Công việc thực hiện:
+     + Xây dựng Room2AudiometryForm (Phòng 2: đo thính lực, upload thính lực đồ, chuyển về P1).
+     + Xây dựng Room3EndoscopyForm (Phòng 3: nội soi, upload ảnh nặng >= 2 MB dạng chunk kèm tiến độ,
+       chuyển về P1).
+     + Xây dựng Room4PharmacyForm (Phòng 4: quầy thuốc, phát thuốc / từ chối khi chưa có toa cho D7).
+     + Xây dựng F5LauncherForm, F5ClinicGateway, F5Contracts và MedicalSampleGenerator (tạo dữ liệu mẫu).
 
 ====================================================================
-YÊU CẦU NỘP BÀI (THEO ĐỀ THAM KHẢO DeA - LTMCB.pdf)
+TỔNG KẾT KIỂM TRA TRÊN NHÁNH main (TRƯỚC DEMO)
 ====================================================================
-- Mã nguồn trên một Git repository, có lịch sử commit của tất cả thành viên.
-- Bảng phân công: ai làm phần nào. Nộp sau buổi demo, không sửa được sau khi hết buổi thực hành.
-- Nếu có xử lý xung đột (như kịch bản D4 trong đề tham khảo): công bố rõ luật xử lý trong đặc tả.
+- Tất cả 5/5 thành viên đều có lịch sử commit và PR đã merge vào main.
+- Build toàn solution (EntClinic.sln): 0 Warning(s), 0 Error(s).
+- Kiểm thử tự động (dotnet test EntClinic.sln): 71/71 Passed.
+- Lưu ý trình bày demo kịch bản D2: Vũ Tuấn Kiệt (F2) giải thích trực tiếp luật
+  chèn hàng đợi quay lại Phòng 1 công bằng và cam kết không để người mới chờ quá lâu.
