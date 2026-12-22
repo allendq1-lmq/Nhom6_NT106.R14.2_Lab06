@@ -152,14 +152,26 @@ Metadata JSON:
 | Action | Mô tả |
 | --- | --- |
 | `PING` | Kiểm tra kết nối, trả thời gian server & số client online |
-| `REGISTER_PATIENT` | Đăng ký khám (idempotent theo `clientRequestId`, cấp STT duy nhất) |
-| `CALL_NEXT` | Gọi số tiếp theo (hook sẵn sàng cho F2 Queue Scheduler) |
+| `REGISTER_PATIENT` | Đăng ký khám (idempotent theo `clientRequestId`, cấp STT duy nhất + mã `H-xxx`/`V-xxx`, tự định tuyến chỉ định treo D3) |
+| `CALL_NEXT` | Gọi số tiếp theo (P1 dùng F2 Scheduler 1R:1N + 2H:1V; P2/P3/P4 dùng FIFO) |
+| `GET_QUEUE_SNAPSHOT` | Lấy ảnh chụp hàng chờ 4 phòng kèm vị trí `#1..#N` & trạng thái bộ lập lịch F2 |
+| `GET_PATIENT_POSITION` | Tra cứu vị trí đứng chính xác của một bệnh nhân (D2) |
+| `ORDER_PARACLINICAL` | Bác sĩ P1 chỉ định đo thính lực (P2) hoặc nội soi (P3) — từ chối trùng trong cùng lượt khám (D3) |
+| `COMPLETE_ROOM` | P2/P3 đánh dấu hoàn tất -> chuyển về `DA_QUAY_LAI_P1` và trả vị trí mới tại P1 (D2/D3) |
+| `ISSUE_PRESCRIPTION` | Bác sĩ P1 kê toa (+ chỉ định tái khám P2/P3 & ngày tái khám) -> `CHO_QUAY_THUOC` (D7) |
+| `DISPENSE_MEDICINE` | Quầy thuốc (P4) phát thuốc -> `HOAN_TAT` (từ chối kèm lý do nếu chưa có toa — D7) |
+| `CREATE_PENDING_ORDER` | Tạo chỉ định treo cho lần tái khám kế tiếp (D3) |
+| `GET_SESSION_SUMMARY` | Thống kê tổng kết cuối buổi & kiểm chứng trạng thái không kẹt (D7) |
 | `BROADCAST_MESSAGE` | Gửi thông báo hệ thống tới tất cả client |
 | `GET_FILE_METADATA` | Tra cứu metadata file đã upload theo `fileId` |
 
 ### Events (`ProtocolEvents`)
 - `PATIENT_REGISTERED`
 - `NEXT_CALLED`
+- `PATIENT_STATUS_CHANGED`
+- `QUEUE_UPDATED`
+- `PRESCRIPTION_ISSUED`
+- `MEDICINE_DISPENSED`
 - `FILE_UPLOADED`
 - `SYSTEM_NOTICE`
 
@@ -171,6 +183,14 @@ Metadata JSON:
 - `FILE_TRANSFER_ERROR`
 - `NOT_FOUND`
 - `INTERNAL_ERROR`
+- `INVALID_STATE_TRANSITION`
+- `DUPLICATE_ORDER`
+- `NO_PRESCRIPTION`
+- `ALREADY_DISPENSED`
+- `DUPLICATE_PRESCRIPTION`
+- `INVALID_ROOM`
+
+> Chi tiết luật hàng đợi D1/D2, chứng minh toán học, bảng tính tay và sơ đồ máy trạng thái xem tại [`docs/QUEUE_SCHEDULING_SPEC.md`](./QUEUE_SCHEDULING_SPEC.md).
 
 ### `PatientStatus` (dùng chung với F2/F3/F4/F5)
 `CHO_PHONG_1`, `DANG_KHAM_P1`, `CHO_PHONG_2`, `CHO_PHONG_3`, `DA_QUAY_LAI_P1`, `CHO_QUAY_THUOC`, `HOAN_TAT`.

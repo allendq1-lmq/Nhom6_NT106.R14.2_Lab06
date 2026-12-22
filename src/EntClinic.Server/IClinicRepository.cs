@@ -1,10 +1,12 @@
 using EntClinic.Protocol;
 using EntClinic.Server.Database;
+using EntClinic.Server.Scheduling;
 
 namespace EntClinic.Server;
 
 /// <summary>
-/// Persistence boundary shared between F1 (TCP server core), F2 (queue scheduler), and F3 (database schema &amp; crash recovery).
+/// Persistence boundary shared between F1 (TCP server core), F2 (queue scheduler &amp; state machine),
+/// F3 (database schema &amp; crash recovery), and F4/F5 clients.
 /// </summary>
 public interface IClinicRepository
 {
@@ -17,7 +19,8 @@ public interface IClinicRepository
 
     /// <summary>
     /// Atomically registers a patient with idempotency protection keyed by <paramref name="clientRequestId"/>.
-    /// Repeated calls with the same key return the exact original registration result without allocating a new queue number.
+    /// Automatically checks pending paraclinical orders from prior visits (D3) and allocates a unique queue number
+    /// plus typed ticket code (H-xxx / V-xxx) and exact queue position.
     /// </summary>
     Task<(RegisterPatientResult Result, bool IsDuplicate)> RegisterPatientIdempotentAsync(
         string clientRequestId,
@@ -38,6 +41,77 @@ public interface IClinicRepository
 
     /// <summary>Returns the total number of persisted registrations (useful for D5/D7 verification).</summary>
     Task<int> CountRegistrationsAsync(CancellationToken cancellationToken = default);
+
+    // ------------------------------------------------------------------
+    // F2 Queue Scheduling, State Machine & Clinical Routing Operations
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Atomically selects and calls the next patient for <paramref name="roomName"/> using F2 scheduling laws
+    /// (Room 1: 1R:1N + 2H:1V; Rooms 2/3/4: FIFO) and persists scheduler cursor changes (D1, D2, D4).
+    /// </summary>
+    Task<WorkflowResult<CallNextResult>> CallNextAsync(
+        string clientRequestId,
+        string roomName,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Validates and executes a Room 1 paraclinical order (Room 2 Audiometry or Room 3 Endoscopy),
+    /// rejecting duplicate orders within the same visit (D2, D3).
+    /// </summary>
+    Task<WorkflowResult<VisitTransitionResult>> OrderParaclinicalAsync(
+        string clientRequestId,
+        OrderParaclinicalPayload payload,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Marks Room 2 (Audiometry) or Room 3 (Endoscopy) complete and returns the patient to Room 1's
+    /// returning lane (<see cref="PatientStatus.DA_QUAY_LAI_P1"/>), computing their exact new position (D2, D3).
+    /// </summary>
+    Task<WorkflowResult<VisitTransitionResult>> CompleteRoomAsync(
+        string clientRequestId,
+        CompleteRoomPayload payload,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Issues a prescription from Room 1 (optionally creating a follow-up pending order for the next visit)
+    /// and transitions the patient to <see cref="PatientStatus.CHO_QUAY_THUOC"/> (D3, D7).
+    /// </summary>
+    Task<WorkflowResult<VisitTransitionResult>> IssuePrescriptionAsync(
+        string clientRequestId,
+        IssuePrescriptionPayload payload,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Dispenses medicine at Pharmacy (Room 4) and completes the visit (<see cref="PatientStatus.HOAN_TAT"/>),
+    /// rejecting patients who do not have a prescription with a clear reason (D7).
+    /// </summary>
+    Task<WorkflowResult<VisitTransitionResult>> DispenseMedicineAsync(
+        string clientRequestId,
+        DispenseMedicinePayload payload,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Idempotently creates a pending follow-up paraclinical order for a patient's next visit (D3).</summary>
+    Task<WorkflowResult<PendingOrderResult>> CreatePendingOrderIdempotentAsync(
+        string clientRequestId,
+        CreatePendingOrderPayload payload,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Returns a consistent live snapshot of all 4 clinic rooms, exact F2 positions, and scheduler state (D1, D2, D4).</summary>
+    Task<QueueSnapshotResult> GetClinicQueueSnapshotAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Returns the exact current room queue position and explanation for a visit or patient code (D2).</summary>
+    Task<PatientPositionResult> GetPatientPositionAsync(
+        GetPatientPositionPayload payload,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Returns end-of-session status counts and state-machine consistency audit for TCP clients (D7).</summary>
+    Task<SessionSummaryResult> GetWorkflowSessionSummaryAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Searches existing patients and surfaces any pending follow-up orders for ReceptionForm (D3 / F4).</summary>
+    Task<SearchPatientsResult> SearchPatientsAsync(
+        string query,
+        CancellationToken cancellationToken = default);
 
     // ------------------------------------------------------------------
     // F3 extensions: durable queue & crash recovery (D4)
@@ -168,7 +242,7 @@ public interface IClinicRepository
     Task<IReadOnlyList<DuplicateQueueEntry>> CheckDuplicateQueueNumbersAsync(
         CancellationToken cancellationToken = default);
 
-    /// <summary>Builds an end-of-session reconciliation summary for D7.</summary>
+    /// <summary>Builds an end-of-session reconciliation summary for D7 (F3 SQL audit model).</summary>
     Task<SessionSummaryReport> GetSessionSummaryAsync(
         CancellationToken cancellationToken = default);
 }

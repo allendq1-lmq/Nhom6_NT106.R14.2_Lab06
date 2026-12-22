@@ -10,6 +10,16 @@ public static class ProtocolActions
     public const string CallNext = "CALL_NEXT";
     public const string BroadcastMessage = "BROADCAST_MESSAGE";
     public const string GetFileMetadata = "GET_FILE_METADATA";
+
+    // F2 Queue Scheduling, State Machine & Clinical Routing actions
+    public const string GetQueueSnapshot = "GET_QUEUE_SNAPSHOT";
+    public const string GetPatientPosition = "GET_PATIENT_POSITION";
+    public const string OrderParaclinical = "ORDER_PARACLINICAL";
+    public const string CompleteRoom = "COMPLETE_ROOM";
+    public const string IssuePrescription = "ISSUE_PRESCRIPTION";
+    public const string DispenseMedicine = "DISPENSE_MEDICINE";
+    public const string CreatePendingOrder = "CREATE_PENDING_ORDER";
+    public const string GetSessionSummary = "GET_SESSION_SUMMARY";
 }
 
 /// <summary>Standard event names pushed inside <see cref="ServerEvent"/>.</summary>
@@ -19,6 +29,12 @@ public static class ProtocolEvents
     public const string NextCalled = "NEXT_CALLED";
     public const string FileUploaded = "FILE_UPLOADED";
     public const string SystemNotice = "SYSTEM_NOTICE";
+
+    // F2 real-time state & queue broadcast events
+    public const string PatientStatusChanged = "PATIENT_STATUS_CHANGED";
+    public const string QueueUpdated = "QUEUE_UPDATED";
+    public const string PrescriptionIssued = "PRESCRIPTION_ISSUED";
+    public const string MedicineDispensed = "MEDICINE_DISPENSED";
 }
 
 /// <summary>Standard error codes returned inside <see cref="CommandResponse.ErrorCode"/>.</summary>
@@ -31,6 +47,14 @@ public static class ProtocolErrorCodes
     public const string FileTransferError = "FILE_TRANSFER_ERROR";
     public const string NotFound = "NOT_FOUND";
     public const string InternalError = "INTERNAL_ERROR";
+
+    // F2 domain validation & state machine error codes
+    public const string InvalidStateTransition = "INVALID_STATE_TRANSITION";
+    public const string DuplicateOrder = "DUPLICATE_ORDER";
+    public const string NoPrescription = "NO_PRESCRIPTION";
+    public const string AlreadyDispensed = "ALREADY_DISPENSED";
+    public const string DuplicatePrescription = "DUPLICATE_PRESCRIPTION";
+    public const string InvalidRoom = "INVALID_ROOM";
 }
 
 /// <summary>Patient states shared across F2, F3, F4 and F5 for ENT Clinic (De B).</summary>
@@ -82,7 +106,10 @@ public sealed record RegisterPatientResult(
     string FullName,
     bool HasAppointment,
     PatientStatus Status,
-    DateTimeOffset RegisteredAtUtc);
+    DateTimeOffset RegisteredAtUtc,
+    string TicketCode = "",
+    int PositionInQueue = 0,
+    string? RoutingReason = null);
 
 /// <summary>Request payload for <see cref="ProtocolActions.CallNext"/>.</summary>
 public sealed record CallNextPayload(string RoomName);
