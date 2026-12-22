@@ -57,7 +57,7 @@ DANH SÁCH THÀNH VIÊN & PHÂN CÔNG THEO CHỨC NĂNG (F1 -> F5)
 
 4. Trần Lê Hoàng Gia
    - MSSV: 25520459
-   - GitHub: GiaTranLeHoang
+   - GitHub: GiaTranLeHoang, DEVNODEREACT (https://github.com/DEVNODEREACT)
    - Vai trò: F4 - Client Quầy nhận bệnh & Phòng 1 (Bác sĩ khám) + NetClient nâng cấp (D1, D2, D3, D5, D6)
    - Branch / PR: gia's-branch (PR #5)
    - Trạng thái: Hoàn thành (đã merge vào main)
