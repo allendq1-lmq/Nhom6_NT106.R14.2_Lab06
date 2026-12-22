@@ -7,16 +7,19 @@ namespace EntClinic.Client;
 
 /// <summary>
 /// Shared asynchronous TCP client for all ENT Clinic desktop windows (F4 &amp; F5).
-/// Uses custom length-prefixed framing on raw <see cref="TcpClient"/> with auto-reconnect,
-/// correlation-id request/response tracking, broadcast events, and 64KB chunked file uploads.
+/// Supports custom length-prefixed framing on raw <see cref="TcpClient"/>, auto-reconnect (D4),
+/// idempotent command retry &amp; click coalescing (D5), and 64KB chunked file upload/download (D6).
 /// </summary>
 public sealed class NetClient : IAsyncDisposable
 {
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly SemaphoreSlim _connectLock = new(1, 1);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<CommandResponse>> _pending = new();
-
+    private readonly ConcurrentDictionary<string, Task<CommandResponse>> _idempotentInFlight = new();
+    private readonly object _signalLock = new();
     private readonly CancellationTokenSource _lifetimeCts = new();
+
+    private TaskCompletionSource _connectedSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TcpClient? _tcpClient;
     private volatile NetworkStream? _stream;
     private CancellationTokenSource? _receiveCts;
@@ -24,19 +27,33 @@ public sealed class NetClient : IAsyncDisposable
     private string _host = "127.0.0.1";
     private int _port = 5000;
     private volatile bool _userDisconnected;
+    private volatile bool _isConnected;
     private int _reconnecting;
+    private int _hasConnectedOnce;
 
     /// <summary>Logical identifier of this client window (e.g., RECEPTION-1, ROOM-1, ROOM-3).</summary>
     public string ClientId { get; }
 
+    /// <summary>Delay between automatic reconnect attempts in milliseconds.</summary>
+    public int ReconnectDelayMs { get; set; } = 600;
+
+    /// <summary>Timeout for establishing a TCP connection.</summary>
+    public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(3);
+
+    /// <summary>Default per-command timeout to detect half-open TCP sockets quickly.</summary>
+    public TimeSpan DefaultCommandTimeout { get; set; } = TimeSpan.FromSeconds(8);
+
     /// <summary>Whether the underlying TCP socket is currently connected.</summary>
-    public bool IsConnected => _tcpClient is { Connected: true } && _stream is not null;
+    public bool IsConnected => _isConnected && _tcpClient is { Connected: true } && _stream is not null;
 
     /// <summary>Raised when the server pushes a broadcast event (<see cref="MsgType.Event"/>).</summary>
     public event Action<ServerEvent>? EventReceived;
 
     /// <summary>Raised when the connection state changes.</summary>
     public event Action<bool, string>? ConnectionStateChanged;
+
+    /// <summary>Raised when the client reconnects after a previous connection was established.</summary>
+    public event Action? Reconnected;
 
     public NetClient(string clientId)
     {
@@ -56,18 +73,67 @@ public sealed class NetClient : IAsyncDisposable
             _userDisconnected = false;
 
             var tcp = new TcpClient { NoDelay = true };
-            await tcp.ConnectAsync(_host, _port, cancellationToken).ConfigureAwait(false);
+            tcp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(ConnectTimeout);
+
+            try
+            {
+                await tcp.ConnectAsync(_host, _port, timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                tcp.Dispose();
+                throw new TimeoutException($"Kết nối tới {_host}:{_port} quá thời gian ({ConnectTimeout.TotalSeconds:0.#}s).");
+            }
+            catch
+            {
+                tcp.Dispose();
+                throw;
+            }
 
             _tcpClient = tcp;
             _stream = tcp.GetStream();
+            _isConnected = true;
             _receiveCts = new CancellationTokenSource();
             _receiveTask = Task.Run(() => ReceiveLoopAsync(_receiveCts.Token), CancellationToken.None);
 
+            bool isReconnect = Interlocked.Exchange(ref _hasConnectedOnce, 1) == 1;
+            lock (_signalLock)
+            {
+                _connectedSignal.TrySetResult();
+            }
+
             ConnectionStateChanged?.Invoke(true, $"Đã kết nối {_host}:{_port}");
+            if (isReconnect)
+            {
+                Reconnected?.Invoke();
+            }
         }
         finally
         {
             _connectLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Attempts initial connection and seamlessly falls back to background auto-reconnect on transient network failure.
+    /// </summary>
+    public async Task ConnectWithAutoReconnectAsync(string host, int port, CancellationToken cancellationToken = default)
+    {
+        _host = host;
+        _port = port;
+        _userDisconnected = false;
+
+        try
+        {
+            await ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SocketException or IOException or TimeoutException)
+        {
+            ConnectionStateChanged?.Invoke(false, "Chưa kết nối được Server — đang tự động thử lại...");
+            StartAutoReconnectIfNeeded();
         }
     }
 
@@ -88,14 +154,31 @@ public sealed class NetClient : IAsyncDisposable
 
     /// <summary>
     /// Sends a command frame (<see cref="MsgType.Command"/>) with a caller-provided or generated
-    /// <c>client_request_id</c> for idempotent retries (D5).
+    /// <c>client_request_id</c> using <see cref="DefaultCommandTimeout"/>.
     /// </summary>
-    public async Task<CommandResponse> SendCommandAsync(
+    public Task<CommandResponse> SendCommandAsync(
         string action,
         object? data = null,
         string? clientRequestId = null,
+        CancellationToken cancellationToken = default) =>
+        SendCommandAsync(action, data, clientRequestId, DefaultCommandTimeout, cancellationToken);
+
+    /// <summary>
+    /// Sends a command frame (<see cref="MsgType.Command"/>) with an explicit timeout to break out of half-open sockets.
+    /// </summary>
+    public async Task<CommandResponse> SendCommandAsync(
+        string action,
+        object? data,
+        string? clientRequestId,
+        TimeSpan timeout,
         CancellationToken cancellationToken = default)
     {
+        NetworkStream? activeStream = _stream;
+        if (!IsConnected || activeStream is null)
+        {
+            throw new InvalidOperationException("Chưa kết nối tới Server.");
+        }
+
         string reqId = string.IsNullOrWhiteSpace(clientRequestId) ? Guid.NewGuid().ToString("N") : clientRequestId;
         JsonElement? jsonData = data is null ? null : JsonSerializer.SerializeToElement(data, FrameCodec.JsonOptions);
         var request = new CommandRequest(reqId, action, ClientId, jsonData);
@@ -106,17 +189,80 @@ public sealed class NetClient : IAsyncDisposable
             throw new InvalidOperationException($"A request with clientRequestId '{reqId}' is already in flight.");
         }
 
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        linkedCts.CancelAfter(timeout);
+
         try
         {
             PacketFrame frame = FrameCodec.CreateJsonFrame(MsgType.Command, request);
-            await WriteFrameAsync(frame, cancellationToken).ConfigureAwait(false);
+            await WriteFrameAsync(activeStream, frame, linkedCts.Token).ConfigureAwait(false);
 
-            using CancellationTokenRegistration reg = cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+            using CancellationTokenRegistration reg = linkedCts.Token.Register(() => tcs.TrySetCanceled(linkedCts.Token));
             return await tcs.Task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            DropBrokenSocket(activeStream);
+            throw new TimeoutException($"Hết thời gian chờ phản hồi lệnh {action}.");
         }
         finally
         {
             _pending.TryRemove(reqId, out _);
+        }
+    }
+
+    /// <summary>
+    /// Sends an idempotent command (D5): coalesces repeated calls sharing the same <paramref name="clientRequestId"/>
+    /// and automatically retries across disconnects/crashes until the Server acknowledges it.
+    /// </summary>
+    public Task<CommandResponse> SendIdempotentCommandAsync(
+        string action,
+        object? data,
+        string clientRequestId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientRequestId);
+
+        Task<CommandResponse> sharedTask = _idempotentInFlight.GetOrAdd(
+            clientRequestId,
+            id => ExecuteIdempotentLoopAsync(action, data, id));
+
+        return cancellationToken.CanBeCanceled ? sharedTask.WaitAsync(cancellationToken) : sharedTask;
+    }
+
+    private async Task<CommandResponse> ExecuteIdempotentLoopAsync(string action, object? data, string reqId)
+    {
+        try
+        {
+            while (!_lifetimeCts.IsCancellationRequested)
+            {
+                if (!IsConnected)
+                {
+                    StartAutoReconnectIfNeeded();
+                    await WaitForConnectedAsync(_lifetimeCts.Token).ConfigureAwait(false);
+                }
+
+                try
+                {
+                    return await SendCommandAsync(action, data, reqId, TimeSpan.FromSeconds(4), _lifetimeCts.Token)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or SocketException or TimeoutException or InvalidOperationException or ObjectDisposedException)
+                {
+                    if (_lifetimeCts.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+
+                    await Task.Delay(250, _lifetimeCts.Token).ConfigureAwait(false);
+                }
+            }
+
+            throw new OperationCanceledException(_lifetimeCts.Token);
+        }
+        finally
+        {
+            _idempotentInFlight.TryRemove(reqId, out _);
         }
     }
 
@@ -188,7 +334,8 @@ public sealed class NetClient : IAsyncDisposable
 
             try
             {
-                await WriteFrameAsync(new PacketFrame(MsgType.FileChunk, chunk.ToPayload()), cancellationToken)
+                NetworkStream stream = _stream ?? throw new InvalidOperationException("Chưa kết nối tới Server.");
+                await WriteFrameAsync(stream, new PacketFrame(MsgType.FileChunk, chunk.ToPayload()), cancellationToken)
                     .ConfigureAwait(false);
 
                 using CancellationTokenRegistration reg = cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
@@ -216,9 +363,68 @@ public sealed class NetClient : IAsyncDisposable
         return finalFile ?? throw new IOException("Upload kết thúc nhưng Server chưa trả về metadata tệp hoàn chỉnh.");
     }
 
-    private async Task WriteFrameAsync(PacketFrame frame, CancellationToken cancellationToken)
+    /// <summary>
+    /// Downloads a medical file asynchronously in chunks and verifies its raw bytes against SHA-256 (D6).
+    /// </summary>
+    public async Task<DownloadedFile> DownloadFileAsync(
+        string fileId,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
     {
-        NetworkStream stream = _stream ?? throw new InvalidOperationException("Chưa kết nối tới Server.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
+
+        using var ms = new MemoryStream();
+        int chunkIndex = 0;
+        int totalChunks = int.MaxValue;
+        string fileName = $"{fileId}.bin";
+        string expectedSha = string.Empty;
+
+        while (chunkIndex < totalChunks)
+        {
+            CommandResponse res = await SendCommandAsync(
+                ClinicActions.DownloadFileChunk,
+                new DownloadFileChunkPayload(fileId, chunkIndex),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (!res.Ok || res.Data is null)
+            {
+                throw new IOException($"Tải file thất bại tại chunk {chunkIndex}: [{res.ErrorCode}] {res.ErrorMessage}");
+            }
+
+            DownloadFileChunkResult chunk = res.Data.Value.Deserialize<DownloadFileChunkResult>(FrameCodec.JsonOptions)
+                ?? throw new InvalidDataException("Dữ liệu chunk tải về không hợp lệ.");
+
+            if (chunk.TotalChunks <= 0 || chunk.ChunkIndex != chunkIndex)
+            {
+                throw new InvalidDataException($"Chunk không khớp thứ tự (mong đợi {chunkIndex}, nhận {chunk.ChunkIndex}).");
+            }
+
+            totalChunks = chunk.TotalChunks;
+            if (!string.IsNullOrWhiteSpace(chunk.FileName))
+            {
+                fileName = chunk.FileName;
+            }
+            expectedSha = chunk.Sha256;
+
+            byte[] rawChunk = Convert.FromBase64String(chunk.DataBase64);
+            await ms.WriteAsync(rawChunk, cancellationToken).ConfigureAwait(false);
+            progress?.Report((double)(chunkIndex + 1) / totalChunks * 100.0);
+            chunkIndex++;
+        }
+
+        byte[] allBytes = ms.ToArray();
+        string actualSha = Sha256Helper.ComputeHex(allBytes);
+        if (string.IsNullOrWhiteSpace(expectedSha) ||
+            !string.Equals(actualSha, expectedSha, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException($"SHA-256 tệp tải về không khớp (expected {expectedSha}, actual {actualSha}).");
+        }
+
+        return new DownloadedFile(fileId, fileName, allBytes, actualSha);
+    }
+
+    private async Task WriteFrameAsync(NetworkStream stream, PacketFrame frame, CancellationToken cancellationToken)
+    {
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -233,6 +439,7 @@ public sealed class NetClient : IAsyncDisposable
     private async Task ReceiveLoopAsync(CancellationToken cancellationToken)
     {
         NetworkStream? stream = _stream;
+        TcpClient? tcp = _tcpClient;
         if (stream is null)
         {
             return;
@@ -271,15 +478,30 @@ public sealed class NetClient : IAsyncDisposable
         }
         finally
         {
+            if (ReferenceEquals(_stream, stream))
+            {
+                _isConnected = false;
+                ResetConnectedSignal();
+                SafeDisposeSocket(stream, tcp);
+                _stream = null;
+                _tcpClient = null;
+            }
+
             FailAllPending(new IOException("Mất kết nối tới Server."));
             if (!_userDisconnected && !_lifetimeCts.IsCancellationRequested)
             {
                 ConnectionStateChanged?.Invoke(false, "Mất kết nối tới Server — đang thử kết nối lại...");
-                if (Interlocked.CompareExchange(ref _reconnecting, 1, 0) == 0)
-                {
-                    _ = Task.Run(() => AutoReconnectAsync(_lifetimeCts.Token), CancellationToken.None);
-                }
+                StartAutoReconnectIfNeeded();
             }
+        }
+    }
+
+    private void StartAutoReconnectIfNeeded()
+    {
+        if (!_userDisconnected && !_lifetimeCts.IsCancellationRequested &&
+            Interlocked.CompareExchange(ref _reconnecting, 1, 0) == 0)
+        {
+            _ = Task.Run(() => AutoReconnectAsync(_lifetimeCts.Token), CancellationToken.None);
         }
     }
 
@@ -291,7 +513,7 @@ public sealed class NetClient : IAsyncDisposable
             {
                 try
                 {
-                    await Task.Delay(2000, lifetimeToken).ConfigureAwait(false);
+                    await Task.Delay(ReconnectDelayMs, lifetimeToken).ConfigureAwait(false);
                     if (_userDisconnected || lifetimeToken.IsCancellationRequested)
                     {
                         return;
@@ -300,7 +522,7 @@ public sealed class NetClient : IAsyncDisposable
                     await ConnectAsync(_host, _port, lifetimeToken).ConfigureAwait(false);
                     return;
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested || _userDisconnected)
                 {
                     return;
                 }
@@ -316,6 +538,50 @@ public sealed class NetClient : IAsyncDisposable
         }
     }
 
+    private Task WaitForConnectedAsync(CancellationToken cancellationToken)
+    {
+        Task waitTask;
+        lock (_signalLock)
+        {
+            if (IsConnected)
+            {
+                return Task.CompletedTask;
+            }
+            waitTask = _connectedSignal.Task;
+        }
+
+        return waitTask.WaitAsync(cancellationToken);
+    }
+
+    private void ResetConnectedSignal()
+    {
+        lock (_signalLock)
+        {
+            if (_connectedSignal.Task.IsCompleted)
+            {
+                _connectedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+    }
+
+    private void DropBrokenSocket(NetworkStream expectedStream)
+    {
+        if (!ReferenceEquals(_stream, expectedStream))
+        {
+            return;
+        }
+
+        _isConnected = false;
+        ResetConnectedSignal();
+        SafeDisposeSocket(expectedStream, _tcpClient);
+    }
+
+    private static void SafeDisposeSocket(NetworkStream? stream, TcpClient? tcp)
+    {
+        try { stream?.Dispose(); } catch { }
+        try { tcp?.Dispose(); } catch { }
+    }
+
     private void FailAllPending(Exception exception)
     {
         foreach (KeyValuePair<string, TaskCompletionSource<CommandResponse>> entry in _pending)
@@ -329,6 +595,9 @@ public sealed class NetClient : IAsyncDisposable
 
     private async Task CloseSocketOnlyAsync()
     {
+        _isConnected = false;
+        ResetConnectedSignal();
+
         if (_receiveCts is not null)
         {
             await _receiveCts.CancelAsync().ConfigureAwait(false);
@@ -336,10 +605,8 @@ public sealed class NetClient : IAsyncDisposable
             _receiveCts = null;
         }
 
-        _stream?.Dispose();
+        SafeDisposeSocket(_stream, _tcpClient);
         _stream = null;
-
-        _tcpClient?.Dispose();
         _tcpClient = null;
 
         if (_receiveTask is not null)
