@@ -11,5 +11,14 @@ obj/
 *.suo
 *.log
 
-# Reference PDF (nhóm .1)
+# Reference PDF (nhóm .1) & đề PDF local
 DeA - LTMCB.pdf
+DeB_LTMCB.pdf
+
+# Runtime DB & uploaded files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+storage/
+TestResults/
