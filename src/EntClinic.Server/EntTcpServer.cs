@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using EntClinic.Protocol;
+using EntClinic.Server.Scheduling;
 
 namespace EntClinic.Server;
 
@@ -253,15 +254,179 @@ public sealed class EntTcpServer : IAsyncDisposable
                     return new CommandResponse(request.ClientRequestId, Ok: true, Data: resultJson, IsDuplicate: isDuplicate);
 
                 case ProtocolActions.CallNext:
-                    // Stub hook for F2 queue scheduler integration.
-                    string room = request.Data?.Deserialize<CallNextPayload>(FrameCodec.JsonOptions)?.RoomName ?? "PHONG_1";
-                    var callData = JsonSerializer.SerializeToElement(
-                        new { roomName = room, calledAtUtc = DateTimeOffset.UtcNow, note = "F2 scheduler hook ready" },
-                        FrameCodec.JsonOptions);
-                    await BroadcastEventAsync(
-                        new ServerEvent(ProtocolEvents.NextCalled, DateTimeOffset.UtcNow, callData),
-                        cancellationToken).ConfigureAwait(false);
-                    return new CommandResponse(request.ClientRequestId, Ok: true, Data: callData);
+                {
+                    string room = request.Data?.Deserialize<CallNextPayload>(FrameCodec.JsonOptions)?.RoomName ?? ClinicRooms.Room1;
+                    WorkflowResult<CallNextResult> callOutcome = await _repository
+                        .CallNextAsync(request.ClientRequestId, room, cancellationToken)
+                        .ConfigureAwait(false);
+
+                    if (!callOutcome.Ok || callOutcome.Data is null)
+                    {
+                        return Error(request.ClientRequestId, callOutcome.ErrorCode ?? ProtocolErrorCodes.BadRequest,
+                            callOutcome.ErrorMessage ?? "Không thể gọi số tiếp theo.");
+                    }
+
+                    JsonElement callJson = JsonSerializer.SerializeToElement(callOutcome.Data, FrameCodec.JsonOptions);
+                    if (!callOutcome.IsDuplicate && callOutcome.Data.HasPatient)
+                    {
+                        await BroadcastEventAsync(
+                            new ServerEvent(ProtocolEvents.NextCalled, DateTimeOffset.UtcNow, callJson),
+                            cancellationToken).ConfigureAwait(false);
+                    }
+
+                    return new CommandResponse(request.ClientRequestId, Ok: true, Data: callJson, IsDuplicate: callOutcome.IsDuplicate);
+                }
+
+                case ProtocolActions.GetQueueSnapshot:
+                {
+                    QueueSnapshotResult snapshot = await _repository.GetQueueSnapshotAsync(cancellationToken).ConfigureAwait(false);
+                    return new CommandResponse(
+                        request.ClientRequestId,
+                        Ok: true,
+                        Data: JsonSerializer.SerializeToElement(snapshot, FrameCodec.JsonOptions));
+                }
+
+                case ProtocolActions.GetPatientPosition:
+                {
+                    GetPatientPositionPayload posPayload = request.Data?.Deserialize<GetPatientPositionPayload>(FrameCodec.JsonOptions)
+                        ?? new GetPatientPositionPayload();
+                    if (string.IsNullOrWhiteSpace(posPayload.VisitId) && string.IsNullOrWhiteSpace(posPayload.PatientCode))
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest,
+                            "Cần cung cấp visitId hoặc patientCode để tra cứu vị trí hàng đợi.");
+                    }
+
+                    PatientPositionResult posResult = await _repository
+                        .GetPatientPositionAsync(posPayload, cancellationToken)
+                        .ConfigureAwait(false);
+                    return new CommandResponse(
+                        request.ClientRequestId,
+                        Ok: true,
+                        Data: JsonSerializer.SerializeToElement(posResult, FrameCodec.JsonOptions));
+                }
+
+                case ProtocolActions.OrderParaclinical:
+                {
+                    if (request.Data is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Thiếu dữ liệu chỉ định cận lâm sàng.");
+                    }
+
+                    OrderParaclinicalPayload? orderPayload = request.Data.Value.Deserialize<OrderParaclinicalPayload>(FrameCodec.JsonOptions);
+                    if (orderPayload is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Dữ liệu chỉ định không hợp lệ.");
+                    }
+
+                    WorkflowResult<VisitTransitionResult> outcome = await _repository
+                        .OrderParaclinicalAsync(request.ClientRequestId, orderPayload, cancellationToken)
+                        .ConfigureAwait(false);
+
+                    return await FinalizeTransitionResponseAsync(
+                        request.ClientRequestId, outcome, extraEventType: null, cancellationToken).ConfigureAwait(false);
+                }
+
+                case ProtocolActions.CompleteRoom:
+                {
+                    if (request.Data is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Thiếu dữ liệu hoàn tất phòng.");
+                    }
+
+                    CompleteRoomPayload? completePayload = request.Data.Value.Deserialize<CompleteRoomPayload>(FrameCodec.JsonOptions);
+                    if (completePayload is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Dữ liệu hoàn tất phòng không hợp lệ.");
+                    }
+
+                    WorkflowResult<VisitTransitionResult> outcome = await _repository
+                        .CompleteRoomAsync(request.ClientRequestId, completePayload, cancellationToken)
+                        .ConfigureAwait(false);
+
+                    return await FinalizeTransitionResponseAsync(
+                        request.ClientRequestId, outcome, extraEventType: null, cancellationToken).ConfigureAwait(false);
+                }
+
+                case ProtocolActions.IssuePrescription:
+                {
+                    if (request.Data is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Thiếu dữ liệu kê toa thuốc.");
+                    }
+
+                    IssuePrescriptionPayload? rxPayload = request.Data.Value.Deserialize<IssuePrescriptionPayload>(FrameCodec.JsonOptions);
+                    if (rxPayload is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Dữ liệu kê toa không hợp lệ.");
+                    }
+
+                    WorkflowResult<VisitTransitionResult> outcome = await _repository
+                        .IssuePrescriptionAsync(request.ClientRequestId, rxPayload, cancellationToken)
+                        .ConfigureAwait(false);
+
+                    return await FinalizeTransitionResponseAsync(
+                        request.ClientRequestId, outcome, extraEventType: ProtocolEvents.PrescriptionIssued, cancellationToken).ConfigureAwait(false);
+                }
+
+                case ProtocolActions.DispenseMedicine:
+                {
+                    if (request.Data is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Thiếu dữ liệu phát thuốc.");
+                    }
+
+                    DispenseMedicinePayload? dispensePayload = request.Data.Value.Deserialize<DispenseMedicinePayload>(FrameCodec.JsonOptions);
+                    if (dispensePayload is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Dữ liệu phát thuốc không hợp lệ.");
+                    }
+
+                    WorkflowResult<VisitTransitionResult> outcome = await _repository
+                        .DispenseMedicineAsync(request.ClientRequestId, dispensePayload, cancellationToken)
+                        .ConfigureAwait(false);
+
+                    return await FinalizeTransitionResponseAsync(
+                        request.ClientRequestId, outcome, extraEventType: ProtocolEvents.MedicineDispensed, cancellationToken).ConfigureAwait(false);
+                }
+
+                case ProtocolActions.CreatePendingOrder:
+                {
+                    if (request.Data is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Thiếu dữ liệu chỉ định treo.");
+                    }
+
+                    CreatePendingOrderPayload? poPayload = request.Data.Value.Deserialize<CreatePendingOrderPayload>(FrameCodec.JsonOptions);
+                    if (poPayload is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Dữ liệu chỉ định treo không hợp lệ.");
+                    }
+
+                    WorkflowResult<PendingOrderResult> outcome = await _repository
+                        .CreatePendingOrderAsync(request.ClientRequestId, poPayload, cancellationToken)
+                        .ConfigureAwait(false);
+
+                    if (!outcome.Ok || outcome.Data is null)
+                    {
+                        return Error(request.ClientRequestId, outcome.ErrorCode ?? ProtocolErrorCodes.BadRequest,
+                            outcome.ErrorMessage ?? "Không thể tạo chỉ định treo.");
+                    }
+
+                    return new CommandResponse(
+                        request.ClientRequestId,
+                        Ok: true,
+                        Data: JsonSerializer.SerializeToElement(outcome.Data, FrameCodec.JsonOptions),
+                        IsDuplicate: outcome.IsDuplicate);
+                }
+
+                case ProtocolActions.GetSessionSummary:
+                {
+                    SessionSummaryResult summary = await _repository.GetSessionSummaryAsync(cancellationToken).ConfigureAwait(false);
+                    return new CommandResponse(
+                        request.ClientRequestId,
+                        Ok: true,
+                        Data: JsonSerializer.SerializeToElement(summary, FrameCodec.JsonOptions));
+                }
 
                 case ProtocolActions.BroadcastMessage:
                     await BroadcastEventAsync(
@@ -304,6 +469,39 @@ public sealed class EntTcpServer : IAsyncDisposable
         {
             return Error(request.ClientRequestId, ProtocolErrorCodes.InternalError, "Internal server error.");
         }
+    }
+
+    private async Task<CommandResponse> FinalizeTransitionResponseAsync(
+        string clientRequestId,
+        WorkflowResult<VisitTransitionResult> outcome,
+        string? extraEventType,
+        CancellationToken cancellationToken)
+    {
+        if (!outcome.Ok || outcome.Data is null)
+        {
+            return Error(
+                clientRequestId,
+                outcome.ErrorCode ?? ProtocolErrorCodes.BadRequest,
+                outcome.ErrorMessage ?? "Không thể chuyển trạng thái bệnh nhân.");
+        }
+
+        JsonElement dataJson = JsonSerializer.SerializeToElement(outcome.Data, FrameCodec.JsonOptions);
+        if (!outcome.IsDuplicate)
+        {
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            await BroadcastEventAsync(
+                new ServerEvent(ProtocolEvents.PatientStatusChanged, now, dataJson),
+                cancellationToken).ConfigureAwait(false);
+
+            if (!string.IsNullOrEmpty(extraEventType))
+            {
+                await BroadcastEventAsync(
+                    new ServerEvent(extraEventType, now, dataJson),
+                    cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        return new CommandResponse(clientRequestId, Ok: true, Data: dataJson, IsDuplicate: outcome.IsDuplicate);
     }
 
     private void RemoveAndDisposeClient(string sessionId)
