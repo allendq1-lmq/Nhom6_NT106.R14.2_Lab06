@@ -5,7 +5,7 @@ namespace EntClinic.Tests;
 
 public sealed class QueueSchedulerRulesTests
 {
-    private static VisitRecord MakeVisit(
+    private static ScheduledVisit MakeVisit(
         int seq,
         string code,
         bool hasAppointment,
@@ -35,7 +35,7 @@ public sealed class QueueSchedulerRulesTests
     public void D1_Round1_Interleaved3AppointedAnd3WalkIn_MatchesExactHandCalculatedOrder()
     {
         // Interleaved registration: H1, V1, H2, V2, H3, V3
-        var waiting = new List<VisitRecord>
+        var waiting = new List<ScheduledVisit>
         {
             MakeVisit(1, "H1", hasAppointment: true),
             MakeVisit(2, "V1", hasAppointment: false),
@@ -53,7 +53,7 @@ public sealed class QueueSchedulerRulesTests
         Assert.Equal([1, 2, 3, 4, 5, 6], projected.Select(p => p.PositionInQueue).ToArray());
 
         // Step-by-step SelectNextForRoom1 must match the projection identically.
-        var remaining = new List<VisitRecord>(waiting);
+        var remaining = new List<ScheduledVisit>(waiting);
         var called = new List<string>();
         while (remaining.Count > 0)
         {
@@ -73,7 +73,7 @@ public sealed class QueueSchedulerRulesTests
     [InlineData(2)]
     public void D1_Round2_TenAppointedAndTwoWalkIn_WalkInsGuaranteedWithinStrictBounds(int initialConsecutive)
     {
-        var waiting = new List<VisitRecord>();
+        var waiting = new List<ScheduledVisit>();
         int seq = 1;
         for (int i = 1; i <= 10; i++)
         {
@@ -102,7 +102,7 @@ public sealed class QueueSchedulerRulesTests
     [Fact]
     public void D1_StreamingFloodOf100Appointed_NeverStarvesWaitingWalkIns()
     {
-        var waiting = new List<VisitRecord>
+        var waiting = new List<ScheduledVisit>
         {
             MakeVisit(1, "V1", hasAppointment: false),
             MakeVisit(2, "V2", hasAppointment: false),
@@ -135,7 +135,7 @@ public sealed class QueueSchedulerRulesTests
     public void D2_Round1_ReturningPatientA_With10NewWaiting_PlacedAtPosition1Or2NotEnd()
     {
         // A returned from Room 2 while 10 newly registered patients wait.
-        var waiting = new List<VisitRecord>();
+        var waiting = new List<ScheduledVisit>();
         for (int i = 1; i <= 10; i++)
         {
             waiting.Add(MakeVisit(i, $"N{i}", hasAppointment: i % 2 == 1, PatientStatus.CHO_PHONG_1));
@@ -159,7 +159,7 @@ public sealed class QueueSchedulerRulesTests
     public void D2_Round2_ContinuousReturningStream_GuaranteesTwoWaitingNewPatientsCalledWithin4Turns()
     {
         // 2 new patients waiting while a returning patient arrives before EVERY single call.
-        var waiting = new List<VisitRecord>
+        var waiting = new List<ScheduledVisit>
         {
             MakeVisit(1, "M1", hasAppointment: true, PatientStatus.CHO_PHONG_1),
             MakeVisit(2, "M2", hasAppointment: false, PatientStatus.CHO_PHONG_1)
@@ -187,7 +187,7 @@ public sealed class QueueSchedulerRulesTests
     [Fact]
     public void Combined_WorstCaseFlood_InfiniteReturnsAndAppointed_FollowsStrict6TurnCycle()
     {
-        var waiting = new List<VisitRecord>();
+        var waiting = new List<ScheduledVisit>();
         int seq = 1;
         for (int i = 1; i <= 6; i++)
         {
@@ -208,7 +208,7 @@ public sealed class QueueSchedulerRulesTests
     [Fact]
     public void ProjectionInvariant_HeadOfProjectionAlwaysMatchesSelectNext()
     {
-        var waiting = new List<VisitRecord>();
+        var waiting = new List<ScheduledVisit>();
         var cursor = new SchedulerCursor();
         int seq = 1;
 

@@ -21,8 +21,8 @@ public sealed record SchedulerCursor(
         MaxFirstReturnWait: QueueSchedulerRules.MaxFirstReturnWait);
 }
 
-/// <summary>Server-side domain entity representing one clinical visit persisted in SQLite.</summary>
-public sealed record VisitRecord(
+/// <summary>Server-side scheduling projection entity representing one clinical visit persisted in SQLite.</summary>
+public sealed record ScheduledVisit(
     int QueueNumber,
     string VisitId,
     string TicketCode,
@@ -68,14 +68,14 @@ public sealed record VisitRecord(
 
 /// <summary>Projected slot inside an ordered clinic room queue.</summary>
 public sealed record ProjectedQueueItem(
-    VisitRecord Visit,
+    ScheduledVisit Visit,
     int PositionInQueue,
     string Lane,
     string SelectionReason);
 
 /// <summary>Result of selecting the next waiting patient for Room 1.</summary>
 public sealed record Room1SelectionResult(
-    VisitRecord? Selected,
+    ScheduledVisit? Selected,
     string Lane,
     SchedulerCursor NextCursor,
     string SelectionReason);

@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using EntClinic.Protocol;
+using EntClinic.Server.Database;
 using EntClinic.Server.Scheduling;
 
 namespace EntClinic.Server;
@@ -279,11 +280,129 @@ public sealed class EntTcpServer : IAsyncDisposable
 
                 case ProtocolActions.GetQueueSnapshot:
                 {
-                    QueueSnapshotResult snapshot = await _repository.GetQueueSnapshotAsync(cancellationToken).ConfigureAwait(false);
+                    QueueSnapshotResult snapshot = await _repository.GetClinicQueueSnapshotAsync(cancellationToken).ConfigureAwait(false);
                     return new CommandResponse(
                         request.ClientRequestId,
                         Ok: true,
                         Data: JsonSerializer.SerializeToElement(snapshot, FrameCodec.JsonOptions));
+                }
+
+                case ClinicActions.GetClinicState:
+                {
+                    QueueSnapshotResult snapshot = await _repository.GetClinicQueueSnapshotAsync(cancellationToken).ConfigureAwait(false);
+                    ClinicStateResult state = MapToClinicState(snapshot);
+                    return new CommandResponse(
+                        request.ClientRequestId,
+                        Ok: true,
+                        Data: JsonSerializer.SerializeToElement(state, FrameCodec.JsonOptions));
+                }
+
+                case ClinicActions.SearchPatients:
+                {
+                    string query = request.Data?.Deserialize<SearchPatientsPayload>(FrameCodec.JsonOptions)?.Query ?? string.Empty;
+                    SearchPatientsResult found = await _repository.SearchPatientsAsync(query, cancellationToken).ConfigureAwait(false);
+                    return new CommandResponse(
+                        request.ClientRequestId,
+                        Ok: true,
+                        Data: JsonSerializer.SerializeToElement(found, FrameCodec.JsonOptions));
+                }
+
+                case ClinicActions.GetPatientHistory:
+                {
+                    if (request.Data is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "patientCode là bắt buộc.");
+                    }
+
+                    GetPatientHistoryPayload? histPayload = request.Data.Value.Deserialize<GetPatientHistoryPayload>(FrameCodec.JsonOptions);
+                    if (histPayload is null || string.IsNullOrWhiteSpace(histPayload.PatientCode))
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "patientCode là bắt buộc.");
+                    }
+
+                    PatientHistorySnapshot? history = await _repository
+                        .GetPatientHistoryAsync(histPayload.PatientCode, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (history is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.NotFound,
+                            $"Không tìm thấy hồ sơ bệnh nhân '{histPayload.PatientCode}'.");
+                    }
+
+                    PatientHistoryResult mapped = MapToPatientHistoryResult(history, histPayload.VisitId);
+                    return new CommandResponse(
+                        request.ClientRequestId,
+                        Ok: true,
+                        Data: JsonSerializer.SerializeToElement(mapped, FrameCodec.JsonOptions));
+                }
+
+                case ClinicActions.OrderDiagnostic:
+                {
+                    if (request.Data is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Thiếu dữ liệu chỉ định cận lâm sàng.");
+                    }
+
+                    OrderDiagnosticPayload? diagPayload = request.Data.Value.Deserialize<OrderDiagnosticPayload>(FrameCodec.JsonOptions);
+                    if (diagPayload is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Dữ liệu chỉ định không hợp lệ.");
+                    }
+
+                    WorkflowResult<VisitTransitionResult> outcome = await _repository
+                        .OrderParaclinicalAsync(
+                            request.ClientRequestId,
+                            new OrderParaclinicalPayload(diagPayload.VisitId, diagPayload.TargetRoom, diagPayload.Note),
+                            cancellationToken)
+                        .ConfigureAwait(false);
+
+                    return await FinalizeTransitionResponseAsync(
+                        request.ClientRequestId, outcome, extraEventType: null, cancellationToken).ConfigureAwait(false);
+                }
+
+                case ClinicActions.CreatePrescription:
+                {
+                    if (request.Data is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Thiếu dữ liệu kê toa thuốc.");
+                    }
+
+                    CreatePrescriptionPayload? createRx = request.Data.Value.Deserialize<CreatePrescriptionPayload>(FrameCodec.JsonOptions);
+                    if (createRx is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Dữ liệu kê toa không hợp lệ.");
+                    }
+
+                    var issuePayload = new IssuePrescriptionPayload(
+                        VisitId: createRx.VisitId,
+                        Diagnosis: "Chẩn đoán Phòng 1",
+                        Medications: createRx.Medications,
+                        Notes: null,
+                        FollowUpOrderRoom: createRx.NextVisitOrderRoom,
+                        FollowUpDate: createRx.FollowUpDate?.ToString("yyyy-MM-dd"));
+
+                    WorkflowResult<VisitTransitionResult> outcome = await _repository
+                        .IssuePrescriptionAsync(request.ClientRequestId, issuePayload, cancellationToken)
+                        .ConfigureAwait(false);
+
+                    return await FinalizeTransitionResponseAsync(
+                        request.ClientRequestId, outcome, extraEventType: ProtocolEvents.PrescriptionIssued, cancellationToken).ConfigureAwait(false);
+                }
+
+                case ClinicActions.DownloadFileChunk:
+                {
+                    if (request.Data is null)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "fileId và chunkIndex là bắt buộc.");
+                    }
+
+                    DownloadFileChunkPayload? dlPayload = request.Data.Value.Deserialize<DownloadFileChunkPayload>(FrameCodec.JsonOptions);
+                    if (dlPayload is null || string.IsNullOrWhiteSpace(dlPayload.FileId) || dlPayload.ChunkIndex < 0)
+                    {
+                        return Error(request.ClientRequestId, ProtocolErrorCodes.BadRequest, "Thông tin tải chunk không hợp lệ.");
+                    }
+
+                    return await HandleDownloadFileChunkAsync(request.ClientRequestId, dlPayload, cancellationToken).ConfigureAwait(false);
                 }
 
                 case ProtocolActions.GetPatientPosition:
@@ -403,7 +522,7 @@ public sealed class EntTcpServer : IAsyncDisposable
                     }
 
                     WorkflowResult<PendingOrderResult> outcome = await _repository
-                        .CreatePendingOrderAsync(request.ClientRequestId, poPayload, cancellationToken)
+                        .CreatePendingOrderIdempotentAsync(request.ClientRequestId, poPayload, cancellationToken)
                         .ConfigureAwait(false);
 
                     if (!outcome.Ok || outcome.Data is null)
@@ -421,7 +540,7 @@ public sealed class EntTcpServer : IAsyncDisposable
 
                 case ProtocolActions.GetSessionSummary:
                 {
-                    SessionSummaryResult summary = await _repository.GetSessionSummaryAsync(cancellationToken).ConfigureAwait(false);
+                    SessionSummaryResult summary = await _repository.GetWorkflowSessionSummaryAsync(cancellationToken).ConfigureAwait(false);
                     return new CommandResponse(
                         request.ClientRequestId,
                         Ok: true,
@@ -502,6 +621,181 @@ public sealed class EntTcpServer : IAsyncDisposable
         }
 
         return new CommandResponse(clientRequestId, Ok: true, Data: dataJson, IsDuplicate: outcome.IsDuplicate);
+    }
+
+    private async Task<CommandResponse> HandleDownloadFileChunkAsync(
+        string clientRequestId,
+        DownloadFileChunkPayload payload,
+        CancellationToken cancellationToken)
+    {
+        FileUploadResult? meta = await _repository.GetFileMetadataAsync(payload.FileId.Trim(), cancellationToken).ConfigureAwait(false);
+        if (meta is null)
+        {
+            return Error(clientRequestId, ProtocolErrorCodes.NotFound, $"Không tìm thấy tệp '{payload.FileId}'.");
+        }
+
+        string storageRoot = Path.GetFullPath(_options.StorageDirectory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string fullPath = Path.GetFullPath(Path.Combine(_options.StorageDirectory, meta.RelativePath));
+        StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!fullPath.StartsWith(storageRoot, cmp) || !File.Exists(fullPath))
+        {
+            return Error(clientRequestId, ProtocolErrorCodes.NotFound, $"Tệp lưu trữ cho '{payload.FileId}' không tồn tại trên đĩa Server.");
+        }
+
+        int totalChunks = (int)((meta.FileSize + FileChunkPacket.DefaultChunkSize - 1) / FileChunkPacket.DefaultChunkSize);
+        if (totalChunks == 0 || payload.ChunkIndex >= totalChunks)
+        {
+            return Error(clientRequestId, ProtocolErrorCodes.BadRequest, $"chunkIndex={payload.ChunkIndex} vượt quá totalChunks={totalChunks}.");
+        }
+
+        long offset = (long)payload.ChunkIndex * FileChunkPacket.DefaultChunkSize;
+        int length = (int)Math.Min(FileChunkPacket.DefaultChunkSize, meta.FileSize - offset);
+        byte[] buffer = new byte[length];
+
+        await using (var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 64 * 1024, useAsync: true))
+        {
+            fs.Position = offset;
+            int readTotal = 0;
+            while (readTotal < length)
+            {
+                int read = await fs.ReadAsync(buffer.AsMemory(readTotal, length - readTotal), cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                readTotal += read;
+            }
+        }
+
+        var chunkResult = new DownloadFileChunkResult(
+            FileId: meta.FileId,
+            FileName: meta.FileName,
+            ChunkIndex: payload.ChunkIndex,
+            TotalChunks: totalChunks,
+            TotalSize: meta.FileSize,
+            Sha256: meta.Sha256,
+            DataBase64: Convert.ToBase64String(buffer));
+
+        return new CommandResponse(
+            clientRequestId,
+            Ok: true,
+            Data: JsonSerializer.SerializeToElement(chunkResult, FrameCodec.JsonOptions));
+    }
+
+    private static ClinicStateResult MapToClinicState(QueueSnapshotResult snapshot)
+    {
+        static QueueItemDto ToItem(QueueEntryDto e) => new(
+            QueueNumber: e.QueueNumber,
+            VisitId: e.VisitId,
+            PatientCode: e.PatientCode,
+            FullName: e.FullName,
+            HasAppointment: e.HasAppointment,
+            IsReturned: e.Status == PatientStatus.DA_QUAY_LAI_P1,
+            Status: e.Status,
+            QueuePosition: e.PositionInQueue,
+            RoomName: e.RoomName,
+            StatusDisplay: e.StatusDisplay,
+            RegisteredAtUtc: e.RegisteredAtUtc);
+
+        return new ClinicStateResult(
+            AllPatients: snapshot.AllVisits.Select(ToItem).ToList(),
+            Room1Queue: snapshot.Room1.WaitingQueue.Select(ToItem).ToList(),
+            Room2Queue: snapshot.Room2.WaitingQueue.Select(ToItem).ToList(),
+            Room3Queue: snapshot.Room3.WaitingQueue.Select(ToItem).ToList(),
+            PharmacyQueue: snapshot.Room4.WaitingQueue.Select(ToItem).ToList(),
+            CurrentRoom1Patient: snapshot.Room1.ActivePatients.LastOrDefault() is { } active ? ToItem(active) : null);
+    }
+
+    private static PatientHistoryResult MapToPatientHistoryResult(PatientHistorySnapshot history, string? currentVisitId)
+    {
+        var currentResults = new List<DiagnosticRecordDto>();
+        var pastEndoscopies = new List<DiagnosticRecordDto>();
+        var pastAudiometries = new List<DiagnosticRecordDto>();
+
+        foreach (EndoscopyResultRecord e in history.EndoscopyResults)
+        {
+            var dto = new DiagnosticRecordDto(
+                VisitId: e.VisitId,
+                Category: "Nội soi (P3)",
+                FileId: e.FileId,
+                FileName: string.IsNullOrWhiteSpace(e.FilePath) ? null : Path.GetFileName(e.FilePath),
+                Description: e.Description,
+                Sha256: e.Sha256,
+                PerformedAtUtc: e.PerformedAtUtc);
+
+            if (!string.IsNullOrWhiteSpace(currentVisitId) &&
+                string.Equals(e.VisitId, currentVisitId, StringComparison.OrdinalIgnoreCase))
+            {
+                currentResults.Add(dto);
+            }
+            else
+            {
+                pastEndoscopies.Add(dto);
+            }
+        }
+
+        foreach (AudiometryResultRecord a in history.AudiometryResults)
+        {
+            var dto = new DiagnosticRecordDto(
+                VisitId: a.VisitId,
+                Category: "Đo thính lực (P2)",
+                FileId: a.FileId,
+                FileName: string.IsNullOrWhiteSpace(a.FilePath) ? null : Path.GetFileName(a.FilePath),
+                Description: a.Description,
+                Sha256: a.Sha256,
+                PerformedAtUtc: a.PerformedAtUtc);
+
+            if (!string.IsNullOrWhiteSpace(currentVisitId) &&
+                string.Equals(a.VisitId, currentVisitId, StringComparison.OrdinalIgnoreCase))
+            {
+                currentResults.Add(dto);
+            }
+            else
+            {
+                pastAudiometries.Add(dto);
+            }
+        }
+
+        var nextOrderByVisit = history.PendingOrders
+            .Where(o => o.IsForNextVisit)
+            .GroupBy(o => o.VisitId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().TargetRoom, StringComparer.OrdinalIgnoreCase);
+
+        var pastPrescriptions = history.Prescriptions
+            .Select(rx => new PrescriptionRecordDto(
+                VisitId: rx.VisitId,
+                Medications: rx.MedicationsJson,
+                NextVisitOrderRoom: nextOrderByVisit.TryGetValue(rx.VisitId, out string? nextRoom) ? nextRoom : null,
+                FollowUpDate: rx.FollowUpDate?.ToDateTime(TimeOnly.MinValue),
+                CreatedAtUtc: rx.CreatedAtUtc))
+            .ToList();
+
+        bool doneAudio = !string.IsNullOrWhiteSpace(currentVisitId) &&
+            (history.AudiometryResults.Any(a => string.Equals(a.VisitId, currentVisitId, StringComparison.OrdinalIgnoreCase)) ||
+             history.PendingOrders.Any(o =>
+                 o.OrderType == ClinicDbConstants.OrderTypeAudiometry &&
+                 o.Status != ClinicDbConstants.OrderStatusCancelled &&
+                 ((string.Equals(o.VisitId, currentVisitId, StringComparison.OrdinalIgnoreCase) && !o.IsForNextVisit) ||
+                  string.Equals(o.CompletedInVisitId, currentVisitId, StringComparison.OrdinalIgnoreCase))));
+
+        bool doneEndo = !string.IsNullOrWhiteSpace(currentVisitId) &&
+            (history.EndoscopyResults.Any(e => string.Equals(e.VisitId, currentVisitId, StringComparison.OrdinalIgnoreCase)) ||
+             history.PendingOrders.Any(o =>
+                 o.OrderType == ClinicDbConstants.OrderTypeEndoscopy &&
+                 o.Status != ClinicDbConstants.OrderStatusCancelled &&
+                 ((string.Equals(o.VisitId, currentVisitId, StringComparison.OrdinalIgnoreCase) && !o.IsForNextVisit) ||
+                  string.Equals(o.CompletedInVisitId, currentVisitId, StringComparison.OrdinalIgnoreCase))));
+
+        return new PatientHistoryResult(
+            PatientCode: history.Patient.PatientCode,
+            FullName: history.Patient.FullName,
+            HasDoneAudiometryInCurrentVisit: doneAudio,
+            HasDoneEndoscopyInCurrentVisit: doneEndo,
+            CurrentVisitResults: currentResults,
+            PastEndoscopies: pastEndoscopies,
+            PastAudiometries: pastAudiometries,
+            PastPrescriptions: pastPrescriptions);
     }
 
     private void RemoveAndDisposeClient(string sessionId)

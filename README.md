@@ -23,7 +23,7 @@ Kho lưu trữ (repository) dùng để quản lý mã nguồn và tài liệu c
 
 ### Trên Visual Studio
 - Mở `EntClinic.sln` (mặc định `EntClinic.Server` đã được đặt đầu tiên làm Startup Project).
-- Nếu muốn chạy cả Server và Client cùng lúc: chuột phải **Solution `EntClinic`** → **Configure Startup Projects...** → chọn **Multiple startup projects** → đặt **Start** cho `EntClinic.Server` và `EntClinic.Client`.
+- Để chạy cả Server và Client cùng lúc: chọn profile **`Server + Client`** trên thanh Run/Debug (được đồng bộ sẵn qua file `EntClinic.slnLaunch`).
 
 ### Trên PowerShell / CLI
 ```powershell

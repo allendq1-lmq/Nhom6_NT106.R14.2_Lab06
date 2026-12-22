@@ -55,17 +55,17 @@ public static class QueueSchedulerRules
     /// Deterministically selects the next patient to call into Room 1 and computes the next persisted cursor.
     /// </summary>
     public static Room1SelectionResult SelectNextForRoom1(
-        IReadOnlyList<VisitRecord> waitingRoom1,
+        IReadOnlyList<ScheduledVisit> waitingRoom1,
         SchedulerCursor cursor)
     {
         ArgumentNullException.ThrowIfNull(waitingRoom1);
         ArgumentNullException.ThrowIfNull(cursor);
 
-        var returned = new List<VisitRecord>();
-        var appointed = new List<VisitRecord>();
-        var walkIn = new List<VisitRecord>();
+        var returned = new List<ScheduledVisit>();
+        var appointed = new List<ScheduledVisit>();
+        var walkIn = new List<ScheduledVisit>();
 
-        foreach (VisitRecord visit in waitingRoom1)
+        foreach (ScheduledVisit visit in waitingRoom1)
         {
             if (visit.Status == PatientStatus.DA_QUAY_LAI_P1)
             {
@@ -98,17 +98,17 @@ public static class QueueSchedulerRules
     /// <c>SelectNextForRoom1(waiting, cursor).Selected</c>.
     /// </summary>
     public static IReadOnlyList<ProjectedQueueItem> ProjectRoom1Queue(
-        IReadOnlyList<VisitRecord> waitingRoom1,
+        IReadOnlyList<ScheduledVisit> waitingRoom1,
         SchedulerCursor cursor)
     {
         ArgumentNullException.ThrowIfNull(waitingRoom1);
         ArgumentNullException.ThrowIfNull(cursor);
 
-        var returned = new List<VisitRecord>();
-        var appointed = new List<VisitRecord>();
-        var walkIn = new List<VisitRecord>();
+        var returned = new List<ScheduledVisit>();
+        var appointed = new List<ScheduledVisit>();
+        var walkIn = new List<ScheduledVisit>();
 
-        foreach (VisitRecord visit in waitingRoom1)
+        foreach (ScheduledVisit visit in waitingRoom1)
         {
             if (visit.Status == PatientStatus.DA_QUAY_LAI_P1)
             {
@@ -146,7 +146,7 @@ public static class QueueSchedulerRules
             bool hasV = vIdx < walkIn.Count;
             bool hasN = hasH || hasV;
 
-            VisitRecord chosen;
+            ScheduledVisit chosen;
             string lane;
             string reason;
 
@@ -201,12 +201,12 @@ public static class QueueSchedulerRules
 
     /// <summary>Projects a strict FIFO queue (Rooms 2, 3, and 4) ordered by entry sequence.</summary>
     public static IReadOnlyList<ProjectedQueueItem> ProjectFifoQueue(
-        IReadOnlyList<VisitRecord> visitsInRoom,
+        IReadOnlyList<ScheduledVisit> visitsInRoom,
         string roomName)
     {
         ArgumentNullException.ThrowIfNull(visitsInRoom);
 
-        var ordered = new List<VisitRecord>(visitsInRoom);
+        var ordered = new List<ScheduledVisit>(visitsInRoom);
         ordered.Sort(CompareFifo);
 
         var result = new List<ProjectedQueueItem>(ordered.Count);
@@ -223,7 +223,7 @@ public static class QueueSchedulerRules
     }
 
     /// <summary>Selects the next FIFO patient for Room 2, 3, or 4 (preferring the earliest uncalled patient).</summary>
-    public static VisitRecord? SelectNextFifo(IReadOnlyList<VisitRecord> visitsInRoom)
+    public static ScheduledVisit? SelectNextFifo(IReadOnlyList<ScheduledVisit> visitsInRoom)
     {
         ArgumentNullException.ThrowIfNull(visitsInRoom);
         if (visitsInRoom.Count == 0)
@@ -231,10 +231,10 @@ public static class QueueSchedulerRules
             return null;
         }
 
-        var ordered = new List<VisitRecord>(visitsInRoom);
+        var ordered = new List<ScheduledVisit>(visitsInRoom);
         ordered.Sort(CompareFifo);
 
-        foreach (VisitRecord visit in ordered)
+        foreach (ScheduledVisit visit in ordered)
         {
             if (visit.CalledAtUtc is null)
             {
@@ -246,9 +246,9 @@ public static class QueueSchedulerRules
     }
 
     private static Room1SelectionResult SelectFromPartitionedLanes(
-        List<VisitRecord> returned,
-        List<VisitRecord> appointed,
-        List<VisitRecord> walkIn,
+        List<ScheduledVisit> returned,
+        List<ScheduledVisit> appointed,
+        List<ScheduledVisit> walkIn,
         SchedulerCursor cursor)
     {
         bool hasR = returned.Count > 0;
@@ -268,7 +268,7 @@ public static class QueueSchedulerRules
         // Law 2 (D2): 1 Returned (R) : 1 New (N)
         if (hasR && (!hasN || cursor.PreferReturnedNext))
         {
-            VisitRecord selected = returned[0];
+            ScheduledVisit selected = returned[0];
             SchedulerCursor nextCursor = cursor with { PreferReturnedNext = false };
             string reason = hasN
                 ? "Luật 2 (1 Quay lại : 1 Mới): ưu tiên lượt bệnh nhân quay lại Phòng 1."
@@ -281,7 +281,7 @@ public static class QueueSchedulerRules
         {
             if (cursor.ConsecutiveAppointedCalled < AppointedPerWalkIn)
             {
-                VisitRecord selected = appointed[0];
+                ScheduledVisit selected = appointed[0];
                 int nextCount = cursor.ConsecutiveAppointedCalled + 1;
                 var nextCursor = new SchedulerCursor(PreferReturnedNext: true, ConsecutiveAppointedCalled: nextCount);
                 return new Room1SelectionResult(
@@ -292,7 +292,7 @@ public static class QueueSchedulerRules
             }
             else
             {
-                VisitRecord selected = walkIn[0];
+                ScheduledVisit selected = walkIn[0];
                 var nextCursor = new SchedulerCursor(PreferReturnedNext: true, ConsecutiveAppointedCalled: 0);
                 return new Room1SelectionResult(
                     selected,
@@ -304,7 +304,7 @@ public static class QueueSchedulerRules
 
         if (hasH)
         {
-            VisitRecord selected = appointed[0];
+            ScheduledVisit selected = appointed[0];
             int nextCount = Math.Min(cursor.ConsecutiveAppointedCalled + 1, AppointedPerWalkIn);
             var nextCursor = new SchedulerCursor(PreferReturnedNext: true, ConsecutiveAppointedCalled: nextCount);
             return new Room1SelectionResult(
@@ -315,7 +315,7 @@ public static class QueueSchedulerRules
         }
 
         {
-            VisitRecord selected = walkIn[0];
+            ScheduledVisit selected = walkIn[0];
             var nextCursor = new SchedulerCursor(PreferReturnedNext: true, ConsecutiveAppointedCalled: 0);
             return new Room1SelectionResult(
                 selected,
@@ -325,7 +325,7 @@ public static class QueueSchedulerRules
         }
     }
 
-    public static int CompareFifo(VisitRecord a, VisitRecord b)
+    public static int CompareFifo(ScheduledVisit a, ScheduledVisit b)
     {
         int seqCmp = a.QueueEnteredSeq.CompareTo(b.QueueEnteredSeq);
         return seqCmp != 0 ? seqCmp : a.QueueNumber.CompareTo(b.QueueNumber);

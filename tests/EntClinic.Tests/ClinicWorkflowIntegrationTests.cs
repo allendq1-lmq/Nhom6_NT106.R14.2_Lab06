@@ -422,6 +422,74 @@ public sealed class ClinicWorkflowIntegrationTests : IAsyncLifetime
         Assert.Equal(1, snap.Room1.WaitingCount); // IDEM-2 still waiting!
     }
 
+    [Fact]
+    public async Task F4ClientContractActions_WorkEndToEndWithF2AndF3()
+    {
+        using WorkflowClient client = await WorkflowClient.ConnectAsync(_port);
+
+        RegisterPatientResult reg = await client.RegisterAsync("F4-001", "Tran Hoang Gia", hasAppointment: true);
+        CallNextResult called = await client.CallNextAsync(ClinicRooms.Room1);
+        Assert.Equal(reg.VisitId, called.Patient!.VisitId);
+
+        // GET_CLINIC_STATE returns CurrentRoom1Patient & queues
+        CommandResponse stateRes = await client.SendRawCommandAsync(ClinicActions.GetClinicState);
+        Assert.True(stateRes.Ok, stateRes.ErrorMessage);
+        ClinicStateResult state = stateRes.Data!.Value.Deserialize<ClinicStateResult>(FrameCodec.JsonOptions)!;
+        Assert.NotNull(state.CurrentRoom1Patient);
+        Assert.Equal(reg.VisitId, state.CurrentRoom1Patient!.VisitId);
+
+        // ORDER_DIAGNOSTIC delegates to F2 + F3
+        CommandResponse orderRes = await client.SendRawCommandAsync(
+            ClinicActions.OrderDiagnostic,
+            new OrderDiagnosticPayload(reg.VisitId, ClinicRooms.Room3, "Noi soi tai mui hong"));
+        Assert.True(orderRes.Ok, orderRes.ErrorMessage);
+
+        // Upload a small file & complete Room 3
+        byte[] imgBytes = [1, 2, 3, 4, 5, 6, 7, 8];
+        string sha = Sha256Helper.ComputeHex(imgBytes);
+        string reqId = Guid.NewGuid().ToString("N");
+        var meta = new FileUploadResult("file-f4-1", reqId, reg.VisitId, "endo.png", "endoscopy", "endoscopy/file-f4-1_endo.png", imgBytes.Length, sha, DateTimeOffset.UtcNow);
+        Directory.CreateDirectory(Path.Combine(_storageDir, "endoscopy"));
+        await File.WriteAllBytesAsync(Path.Combine(_storageDir, "endoscopy", "file-f4-1_endo.png"), imgBytes);
+        await _repository.SaveFileMetadataAsync(meta);
+
+        await client.CompleteRoomAsync(reg.VisitId, ClinicRooms.Room3, "Viem mui di ung");
+        await _repository.SaveEndoscopyResultAsync(reg.VisitId, "F4-001", meta.FileId, meta.RelativePath, sha, "Viem mui di ung");
+
+        // Call back into Room 1 and CREATE_PRESCRIPTION with follow-up order
+        await client.CallNextAsync(ClinicRooms.Room1);
+        CommandResponse rxRes = await client.SendRawCommandAsync(
+            ClinicActions.CreatePrescription,
+            new CreatePrescriptionPayload(reg.VisitId, "Paracetamol 500mg", ClinicRooms.Room2, new DateTime(2027, 1, 10)));
+        Assert.True(rxRes.Ok, rxRes.ErrorMessage);
+
+        // SEARCH_PATIENTS surfaces pending follow-up order for D3 alert in ReceptionForm
+        CommandResponse searchRes = await client.SendRawCommandAsync(ClinicActions.SearchPatients, new SearchPatientsPayload("F4-001"));
+        Assert.True(searchRes.Ok, searchRes.ErrorMessage);
+        SearchPatientsResult search = searchRes.Data!.Value.Deserialize<SearchPatientsResult>(FrameCodec.JsonOptions)!;
+        Assert.Single(search.Patients);
+        Assert.Equal(ClinicRooms.Room2, search.Patients[0].PendingOrderRoom);
+
+        // GET_PATIENT_HISTORY returns endoscopy & prescription history
+        CommandResponse histRes = await client.SendRawCommandAsync(
+            ClinicActions.GetPatientHistory,
+            new GetPatientHistoryPayload("F4-001", reg.VisitId));
+        Assert.True(histRes.Ok, histRes.ErrorMessage);
+        PatientHistoryResult history = histRes.Data!.Value.Deserialize<PatientHistoryResult>(FrameCodec.JsonOptions)!;
+        Assert.True(history.HasDoneEndoscopyInCurrentVisit);
+        Assert.NotEmpty(history.CurrentVisitResults);
+        Assert.Single(history.PastPrescriptions);
+
+        // DOWNLOAD_FILE_CHUNK returns intact file chunk with matching SHA-256
+        CommandResponse dlRes = await client.SendRawCommandAsync(
+            ClinicActions.DownloadFileChunk,
+            new DownloadFileChunkPayload(meta.FileId, 0));
+        Assert.True(dlRes.Ok, dlRes.ErrorMessage);
+        DownloadFileChunkResult chunk = dlRes.Data!.Value.Deserialize<DownloadFileChunkResult>(FrameCodec.JsonOptions)!;
+        Assert.Equal(sha, chunk.Sha256);
+        Assert.Equal(imgBytes, Convert.FromBase64String(chunk.DataBase64));
+    }
+
     private sealed class WorkflowClient : IDisposable
     {
         private readonly TcpClient _tcp;

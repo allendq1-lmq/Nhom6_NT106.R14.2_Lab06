@@ -75,7 +75,7 @@ public static class PatientStateMachine
         };
     }
 
-    public static StateTransitionDecision ValidateCallIntoRoom1(VisitRecord visit)
+    public static StateTransitionDecision ValidateCallIntoRoom1(ScheduledVisit visit)
     {
         ArgumentNullException.ThrowIfNull(visit);
 
@@ -95,7 +95,7 @@ public static class PatientStateMachine
     /// Validates a Room 1 doctor ordering Audiometry (Room 2) or Endoscopy (Room 3).
     /// Explicitly rejects duplicate orders within the same visit with a clear explanation (D3).
     /// </summary>
-    public static StateTransitionDecision ValidateOrderParaclinical(VisitRecord visit, string? rawTargetRoom)
+    public static StateTransitionDecision ValidateOrderParaclinical(ScheduledVisit visit, string? rawTargetRoom)
     {
         ArgumentNullException.ThrowIfNull(visit);
 
@@ -151,7 +151,7 @@ public static class PatientStateMachine
     /// Validates completion of Room 2 (Audiometry) or Room 3 (Endoscopy), transitioning the patient
     /// back into Room 1's returning lane (<see cref="PatientStatus.DA_QUAY_LAI_P1"/>) (D2 &amp; D3).
     /// </summary>
-    public static StateTransitionDecision ValidateCompleteParaclinicalRoom(VisitRecord visit, string? rawRoomName)
+    public static StateTransitionDecision ValidateCompleteParaclinicalRoom(ScheduledVisit visit, string? rawRoomName)
     {
         ArgumentNullException.ThrowIfNull(visit);
 
@@ -184,7 +184,7 @@ public static class PatientStateMachine
     /// Validates Room 1 issuing a prescription (optionally with a follow-up paraclinical order for the next visit),
     /// transitioning the patient to <see cref="PatientStatus.CHO_QUAY_THUOC"/> ("Mời đến lấy thuốc") (D7).
     /// </summary>
-    public static StateTransitionDecision ValidateIssuePrescription(VisitRecord visit, string? rawFollowUpOrderRoom)
+    public static StateTransitionDecision ValidateIssuePrescription(ScheduledVisit visit, string? rawFollowUpOrderRoom)
     {
         ArgumentNullException.ThrowIfNull(visit);
 
@@ -222,7 +222,7 @@ public static class PatientStateMachine
     /// Validates Pharmacy (Room 4) dispensing medication (D7).
     /// Explicitly rejects dispensing for any patient who does not have a prescription or is not waiting at Pharmacy.
     /// </summary>
-    public static StateTransitionDecision ValidateDispenseMedicine(VisitRecord visit)
+    public static StateTransitionDecision ValidateDispenseMedicine(ScheduledVisit visit)
     {
         ArgumentNullException.ThrowIfNull(visit);
 
@@ -256,7 +256,7 @@ public static class PatientStateMachine
     /// Checks whether a persisted visit is in an invalid or deadlocked state (D7 consistency invariant).
     /// Every non-terminal state must have at least one valid outgoing transition, and CHO_QUAY_THUOC requires a prescription.
     /// </summary>
-    public static bool IsDeadlocked(VisitRecord visit)
+    public static bool IsDeadlocked(ScheduledVisit visit)
     {
         ArgumentNullException.ThrowIfNull(visit);
 

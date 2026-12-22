@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\EntClinic.Client\EntClinic.Client.csproj" />
     <ProjectReference Include="..\..\src\EntClinic.Protocol\EntClinic.Protocol.csproj" />
     <ProjectReference Include="..\..\src\EntClinic.Server\EntClinic.Server.csproj" />
   </ItemGroup>

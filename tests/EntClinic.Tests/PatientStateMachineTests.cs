@@ -5,7 +5,7 @@ namespace EntClinic.Tests;
 
 public sealed class PatientStateMachineTests
 {
-    private static VisitRecord MakeVisit(
+    private static ScheduledVisit MakeVisit(
         PatientStatus status,
         bool doneAudiometry = false,
         bool doneEndoscopy = false,
@@ -52,7 +52,7 @@ public sealed class PatientStateMachineTests
     [Fact]
     public void D3_OrderParaclinical_RejectsDuplicateAudiometryOrEndoscopyWithClearReason()
     {
-        VisitRecord afterAudiometry = MakeVisit(PatientStatus.DANG_KHAM_P1, doneAudiometry: true);
+        ScheduledVisit afterAudiometry = MakeVisit(PatientStatus.DANG_KHAM_P1, doneAudiometry: true);
 
         StateTransitionDecision dupAudio = PatientStateMachine.ValidateOrderParaclinical(afterAudiometry, ClinicRooms.Room2);
         Assert.False(dupAudio.Allowed);
@@ -64,7 +64,7 @@ public sealed class PatientStateMachineTests
         Assert.True(allowEndo.Allowed);
         Assert.Equal(PatientStatus.CHO_PHONG_3, allowEndo.TargetStatus);
 
-        VisitRecord afterEndoscopy = MakeVisit(PatientStatus.DANG_KHAM_P1, doneEndoscopy: true);
+        ScheduledVisit afterEndoscopy = MakeVisit(PatientStatus.DANG_KHAM_P1, doneEndoscopy: true);
         StateTransitionDecision dupEndo = PatientStateMachine.ValidateOrderParaclinical(afterEndoscopy, ClinicRooms.Room3);
         Assert.False(dupEndo.Allowed);
         Assert.Equal(ProtocolErrorCodes.DuplicateOrder, dupEndo.ErrorCode);
@@ -80,7 +80,7 @@ public sealed class PatientStateMachineTests
     [InlineData(PatientStatus.HOAN_TAT)]
     public void OrderParaclinical_WhenNotInRoom1Exam_IsRejected(PatientStatus status)
     {
-        VisitRecord visit = MakeVisit(status);
+        ScheduledVisit visit = MakeVisit(status);
         StateTransitionDecision decision = PatientStateMachine.ValidateOrderParaclinical(visit, ClinicRooms.Room2);
         Assert.False(decision.Allowed);
         Assert.Equal(ProtocolErrorCodes.InvalidStateTransition, decision.ErrorCode);
@@ -94,7 +94,7 @@ public sealed class PatientStateMachineTests
     [InlineData(PatientStatus.DA_QUAY_LAI_P1)]
     public void D7_DispenseMedicine_WithoutPrescription_IsRejectedWithNoPrescriptionReason(PatientStatus status)
     {
-        VisitRecord visit = MakeVisit(status, hasPrescription: false);
+        ScheduledVisit visit = MakeVisit(status, hasPrescription: false);
         StateTransitionDecision decision = PatientStateMachine.ValidateDispenseMedicine(visit);
 
         Assert.False(decision.Allowed);
@@ -105,12 +105,12 @@ public sealed class PatientStateMachineTests
     [Fact]
     public void D7_DispenseMedicine_ValidAndAlreadyCompletedCases()
     {
-        VisitRecord ready = MakeVisit(PatientStatus.CHO_QUAY_THUOC, hasPrescription: true);
+        ScheduledVisit ready = MakeVisit(PatientStatus.CHO_QUAY_THUOC, hasPrescription: true);
         StateTransitionDecision ok = PatientStateMachine.ValidateDispenseMedicine(ready);
         Assert.True(ok.Allowed);
         Assert.Equal(PatientStatus.HOAN_TAT, ok.TargetStatus);
 
-        VisitRecord done = MakeVisit(PatientStatus.HOAN_TAT, hasPrescription: true);
+        ScheduledVisit done = MakeVisit(PatientStatus.HOAN_TAT, hasPrescription: true);
         StateTransitionDecision dup = PatientStateMachine.ValidateDispenseMedicine(done);
         Assert.False(dup.Allowed);
         Assert.Equal(ProtocolErrorCodes.AlreadyDispensed, dup.ErrorCode);
