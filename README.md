@@ -7,7 +7,7 @@
 | 1 | 25521492 | Lê Minh Quân | [@allendq1-lmq](https://github.com/allendq1-lmq) |
 | 2 | 25520966 | Vũ Tuấn Kiệt | [@tunkiet1306-design](https://github.com/tunkiet1306-design) |
 | 3 | 25520503 | Lưu Kiện Hào | [@kienhao336](https://github.com/kienhao336) |
-| 4 | 25520459 | Trần Lê Hoàng Gia | [@GiaTranLeHoang](https://github.com/GiaTranLeHoang) | | [@DEVNODEREACT](https://github.com/DEVNODEREACT) | 
+| 4 | 25520459 | Trần Lê Hoàng Gia | [@GiaTranLeHoang](https://github.com/GiaTranLeHoang), [@DEVNODEREACT](https://github.com/DEVNODEREACT) |
 | 5 | 25520632 | Ngô Quốc Hưng | [@ngoquochung1407_code](https://github.com/ngoquochung1407-code) |
 
 ## Quy ước làm việc với Git
