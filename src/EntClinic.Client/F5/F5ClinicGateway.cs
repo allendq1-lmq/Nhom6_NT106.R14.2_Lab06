@@ -126,7 +126,7 @@ public sealed class F5ClinicGateway : IAsyncDisposable
 
             if (resp.Ok && resp.Data is not null)
             {
-                F5QueueSnapshot? snap = resp.Data.Value.Deserialize<F5QueueSnapshot>(FrameCodec.JsonOptions);
+                F5QueueSnapshot? snap = TryParseServerSnapshot(resp.Data.Value);
                 if (snap is not null)
                 {
                     bool modeChanged = !IsUsingServerQueue;
@@ -166,10 +166,11 @@ public sealed class F5ClinicGateway : IAsyncDisposable
         }
 
         string reqId = Guid.NewGuid().ToString("N");
+        string canonicalRoom = ClinicRooms.Normalize(_roomName) ?? _roomName;
         try
         {
             CommandResponse resp = await SendCommandWithTimeoutAsync(
-                ProtocolActions.CallNext, new CallNextPayload(_roomName), reqId, 10, ct).ConfigureAwait(false);
+                ProtocolActions.CallNext, new CallNextPayload(canonicalRoom), reqId, 10, ct).ConfigureAwait(false);
 
             if (!resp.Ok)
                 return new F5OpResult<F5PatientItem>(false, resp.ErrorCode, FormatError(resp.ErrorCode, resp.ErrorMessage));
@@ -177,8 +178,25 @@ public sealed class F5ClinicGateway : IAsyncDisposable
             F5PatientItem? patient = null;
             if (resp.Data is { ValueKind: JsonValueKind.Object } data)
             {
-                try { patient = data.Deserialize<F5PatientItem>(FrameCodec.JsonOptions); }
-                catch (JsonException) { /* Server có thể trả DTO rút gọn của F2 */ }
+                try
+                {
+                    CallNextResult? callRes = data.Deserialize<CallNextResult>(FrameCodec.JsonOptions);
+                    if (callRes is not null)
+                    {
+                        if (!callRes.HasPatient || callRes.Patient is null)
+                        {
+                            await RefreshOrFallbackAsync(ct).ConfigureAwait(false);
+                            return new F5OpResult<F5PatientItem>(false, F5ErrorCodes.EmptyQueue,
+                                string.IsNullOrWhiteSpace(callRes.Note) ? $"Hàng chờ {_roomName} hiện đang trống." : callRes.Note);
+                        }
+                        patient = MapQueueEntry(callRes.Patient, isCalledOverride: true);
+                    }
+                    else
+                    {
+                        patient = data.Deserialize<F5PatientItem>(FrameCodec.JsonOptions);
+                    }
+                }
+                catch (JsonException) { }
             }
 
             await RefreshOrFallbackAsync(ct).ConfigureAwait(false);
@@ -231,10 +249,11 @@ public sealed class F5ClinicGateway : IAsyncDisposable
             return LocalDemoStore.Instance.CompleteRoom(_roomName, visitId, uploadedFile, description, reqId);
         }
 
-        var payload = new CompleteRoomPayload(_roomName, visitId, uploadedFile?.FileId, description);
+        string canonicalRoom = ClinicRooms.Normalize(_roomName) ?? _roomName;
+        var payload = new EntClinic.Protocol.CompleteRoomPayload(visitId, canonicalRoom, description, uploadedFile?.FileId);
         try
         {
-            CommandResponse resp = await SendCommandWithTimeoutAsync(F5Actions.CompleteRoom, payload, reqId, 10, ct)
+            CommandResponse resp = await SendCommandWithTimeoutAsync(ProtocolActions.CompleteRoom, payload, reqId, 10, ct)
                 .ConfigureAwait(false);
             if (!resp.Ok)
                 return new F5OpResult<CompleteRoomResult>(false, resp.ErrorCode, FormatError(resp.ErrorCode, resp.ErrorMessage));
@@ -279,7 +298,7 @@ public sealed class F5ClinicGateway : IAsyncDisposable
         try
         {
             CommandResponse resp = await SendCommandWithTimeoutAsync(
-                F5Actions.DispenseMedicine, new DispenseMedicinePayload(visitId), reqId, 10, ct).ConfigureAwait(false);
+                ProtocolActions.DispenseMedicine, new EntClinic.Protocol.DispenseMedicinePayload(visitId), reqId, 10, ct).ConfigureAwait(false);
             if (!resp.Ok)
                 return new F5OpResult<DispenseMedicineResult>(false, resp.ErrorCode, FormatError(resp.ErrorCode, resp.ErrorMessage));
 
@@ -319,20 +338,16 @@ public sealed class F5ClinicGateway : IAsyncDisposable
 
         try
         {
-            CommandResponse resp = await SendCommandWithTimeoutAsync(F5Actions.GetSummary, null, null, 8, ct)
+            CommandResponse resp = await SendCommandWithTimeoutAsync(ProtocolActions.GetQueueSnapshot, null, null, 8, ct)
                 .ConfigureAwait(false);
             if (resp.Ok && resp.Data is not null)
             {
-                try
+                F5QueueSnapshot? snap = TryParseServerSnapshot(resp.Data.Value);
+                if (snap is not null)
                 {
-                    F5QueueSnapshot? snap = resp.Data.Value.Deserialize<F5QueueSnapshot>(FrameCodec.JsonOptions);
-                    if (snap is not null)
-                    {
-                        DataUpdated?.Invoke(snap);
-                        return snap;
-                    }
+                    DataUpdated?.Invoke(snap);
+                    return snap;
                 }
-                catch (JsonException) { }
             }
         }
         catch (Exception ex)
@@ -417,14 +432,16 @@ public sealed class F5ClinicGateway : IAsyncDisposable
                     if (IsUsingServerQueue) _ = Task.Run(() => RefreshOrFallbackAsync());
                     break;
 
+                case ProtocolEvents.PatientStatusChanged:
+                case ProtocolEvents.PrescriptionIssued:
                 case F5Events.QueueUpdated:
                 case F5Events.RoomCompleted:
                 case F5Events.MedicineDispensed:
                     Log($"[BROADCAST {evt.EventType}] Đồng bộ hàng chờ từ Server.");
                     if (evt.Data is not null)
                     {
-                        F5QueueSnapshot? snap = evt.Data.Value.Deserialize<F5QueueSnapshot>(FrameCodec.JsonOptions);
-                        if (snap is not null)
+                        F5QueueSnapshot? snap = TryParseServerSnapshot(evt.Data.Value);
+                        if (snap is not null && snap.Patients.Count > 0)
                         {
                             IsUsingServerQueue = true;
                             QueueModeChanged?.Invoke(true);
@@ -451,6 +468,116 @@ public sealed class F5ClinicGateway : IAsyncDisposable
     }
 
     private void Log(string msg) => LogReceived?.Invoke($"[{DateTime.Now:HH:mm:ss}] {msg}");
+
+    private static F5QueueSnapshot? TryParseServerSnapshot(JsonElement json)
+    {
+        if (json.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        // Canonical server DTO: QueueSnapshotResult (Room1..Room4 + AllVisits)
+        if (json.TryGetProperty("allVisits", out _) || json.TryGetProperty("AllVisits", out _))
+        {
+            try
+            {
+                QueueSnapshotResult? serverSnap = json.Deserialize<QueueSnapshotResult>(FrameCodec.JsonOptions);
+                if (serverSnap is not null)
+                {
+                    return MapFromServerSnapshot(serverSnap);
+                }
+            }
+            catch (JsonException) { }
+        }
+
+        // Legacy F5 snapshot fallback (Patients + Summary)
+        if (json.TryGetProperty("patients", out _) || json.TryGetProperty("Patients", out _))
+        {
+            try
+            {
+                return json.Deserialize<F5QueueSnapshot>(FrameCodec.JsonOptions);
+            }
+            catch (JsonException) { }
+        }
+
+        return null;
+    }
+
+    private static F5QueueSnapshot MapFromServerSnapshot(QueueSnapshotResult snap)
+    {
+        var activeVisitIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var e in snap.Room1.ActivePatients) activeVisitIds.Add(e.VisitId);
+        foreach (var e in snap.Room2.ActivePatients) activeVisitIds.Add(e.VisitId);
+        foreach (var e in snap.Room3.ActivePatients) activeVisitIds.Add(e.VisitId);
+        foreach (var e in snap.Room4.ActivePatients) activeVisitIds.Add(e.VisitId);
+
+        var patients = snap.AllVisits
+            .Select(e => MapQueueEntry(e, isCalledOverride: activeVisitIds.Contains(e.VisitId) || e.CalledAtUtc.HasValue))
+            .OrderBy(p => p.SortOrder)
+            .ThenBy(p => p.QueueNumber)
+            .ToList();
+
+        int cP1 = patients.Count(p => p.Status == PatientStatus.CHO_PHONG_1);
+        int cDkP1 = patients.Count(p => p.Status == PatientStatus.DANG_KHAM_P1);
+        int cP2 = patients.Count(p => p.Status == PatientStatus.CHO_PHONG_2);
+        int cP3 = patients.Count(p => p.Status == PatientStatus.CHO_PHONG_3);
+        int cBack = patients.Count(p => p.Status == PatientStatus.DA_QUAY_LAI_P1);
+        int cThuoc = patients.Count(p => p.Status == PatientStatus.CHO_QUAY_THUOC);
+        int cDone = patients.Count(p => p.Status == PatientStatus.HOAN_TAT);
+        int stuck = patients.Count(p => !p.Status.IsValid() || (p.Status == PatientStatus.CHO_QUAY_THUOC && p.Prescription is null));
+        int dup = patients.GroupBy(p => p.QueueNumber).Count(g => g.Count() > 1);
+        int sum = cP1 + cDkP1 + cP2 + cP3 + cBack + cThuoc + cDone;
+
+        var summary = new F5SummaryReport(
+            patients.Count, cP1, cDkP1, cP2, cP3, cBack, cThuoc, cDone,
+            stuck, dup, sum == patients.Count && stuck == 0 && dup == 0);
+
+        return new F5QueueSnapshot(patients, summary);
+    }
+
+    private static F5PatientItem MapQueueEntry(QueueEntryDto e, bool isCalledOverride)
+    {
+        string entrySource = !string.IsNullOrWhiteSpace(e.RoutingReason) &&
+                             e.RoutingReason.Contains("chỉ định", StringComparison.OrdinalIgnoreCase)
+            ? "CHI_DINH_CU_D3"
+            : (e.Status is PatientStatus.CHO_PHONG_2 or PatientStatus.CHO_PHONG_3 or PatientStatus.CHO_QUAY_THUOC
+                ? "TU_P1"
+                : "DANG_KY_MOI");
+
+        F5PrescriptionItem? rx = e.HasPrescription
+            ? new F5PrescriptionItem(
+                PrescriptionId: $"RX-{e.VisitId}",
+                VisitId: e.VisitId,
+                Diagnosis: "Đã có toa thuốc trên Server",
+                Medications: ["Xem chi tiết toa thuốc ở Phòng 1 / CSDL"],
+                FollowUpDate: e.FollowUpDate,
+                NextVisitOrder: e.FollowUpOrderRoom switch
+                {
+                    ClinicRooms.Room2 => "AUDIOMETRY",
+                    ClinicRooms.Room3 => "ENDOSCOPY",
+                    _ => "NONE"
+                },
+                CreatedAtUtc: e.CalledAtUtc ?? e.RegisteredAtUtc)
+            : null;
+
+        int sortOrder = e.PositionInQueue > 0 ? e.PositionInQueue * 10 : e.QueueNumber * 10;
+
+        return new F5PatientItem(
+            VisitId: e.VisitId,
+            PatientCode: e.PatientCode,
+            FullName: e.FullName,
+            QueueNumber: e.QueueNumber,
+            HasAppointment: e.HasAppointment,
+            Status: e.Status,
+            SortOrder: sortOrder,
+            IsCalled: isCalledOverride,
+            EntrySource: entrySource,
+            HasAudiometryDone: e.HasDoneAudiometry,
+            HasEndoscopyDone: e.HasDoneEndoscopy,
+            Prescription: rx,
+            Records: [],
+            RegisteredAtUtc: e.RegisteredAtUtc);
+    }
 
     private static string FormatError(string? code, string? msg)
         => string.IsNullOrWhiteSpace(code) ? (msg ?? "Lỗi không xác định") : $"[{code}] {msg}";
