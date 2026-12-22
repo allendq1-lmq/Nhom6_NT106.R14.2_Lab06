@@ -1,7 +1,5 @@
 # Nhóm 6 — NT106.R14.2 — Bài thực hành số 6
 
-Kho lưu trữ (repository) dùng để quản lý mã nguồn và tài liệu cho **Bài thực hành số 6** môn **Lập trình mạng căn bản (NT106.R14.2)**.
-
 ## Thành viên nhóm
 
 | STT | MSSV | Họ và tên | GitHub |
@@ -15,26 +13,7 @@ Kho lưu trữ (repository) dùng để quản lý mã nguồn và tài liệu c
 ## Quy ước làm việc với Git
 
 - Toàn bộ mã nguồn được quản lý trên repository này.
-- Tất cả thành viên trong nhóm đều cần có lịch sử commit rõ ràng (nhóm nào chỉ có một người commit sẽ bị chấm như một người).
-- Bảng phân công công việc được ghi tại tệp [`phan_cong.txt`](./phan_cong.txt) và nộp sau buổi demo.
-- Mỗi thành viên làm việc trên branch riêng và **không xóa branch của người khác** sau khi merge.
-
-## Cách chạy nhanh
-
-### Trên Visual Studio
-- Mở `EntClinic.sln` (mặc định `EntClinic.Server` đã được đặt đầu tiên làm Startup Project).
-- Để chạy cả Server và Client cùng lúc: chọn profile **`Server + Client`** trên thanh Run/Debug (được đồng bộ sẵn qua file `EntClinic.slnLaunch`).
-
-### Trên PowerShell / CLI
-```powershell
-# 1. Chạy Server (lắng nghe toàn bộ LAN, port 5000)
-dotnet run --project src/EntClinic.Server -- --ip 0.0.0.0 --port 5000
-
-# 2. Chạy Client (mở cửa sổ khác)
-dotnet run --project src/EntClinic.Client
-
-# 3. Chạy toàn bộ test
-dotnet test EntClinic.sln
-```
+- Tất cả thành viên trong nhóm đều cần có lịch sử commit rõ ràng.
+- Bảng phân công công việc được ghi tại tệp [`phan_cong.txt`](./phan_cong.txt).
 
 Xem chi tiết giao thức TCP tại [`docs/PROTOCOL_CONTRACT.md`](./docs/PROTOCOL_CONTRACT.md).
