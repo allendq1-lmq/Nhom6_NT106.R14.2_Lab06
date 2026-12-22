@@ -10,7 +10,7 @@ Kho lưu trữ (repository) dùng để quản lý mã nguồn và tài liệu c
 | 2 | 25520966 | Vũ Tuấn Kiệt | [@tunkiet1306-design](https://github.com/tunkiet1306-design) |
 | 3 | 25520503 | Lưu Kiện Hào | [@kienhao336](https://github.com/kienhao336) |
 | 4 | 25520459 | Trần Lê Hoàng Gia | [@GiaTranLeHoang](https://github.com/GiaTranLeHoang) |
-| 5 | 25520632 | Ngô Quốc Hưng | `ngoquochung1407_code` |
+| 5 | 25520632 | Ngô Quốc Hưng | [@ngoquochung1407_code](https://github.com/ngoquochung1407-code) |
 
 ## Quy ước làm việc với Git
 
