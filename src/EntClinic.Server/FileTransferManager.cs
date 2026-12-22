@@ -29,6 +29,7 @@ public sealed class FileTransferManager
         Directory.CreateDirectory(_tempRoot);
     }
 
+    /// <summary>Receives one chunk and returns a duplicate-safe acknowledgement for the upload session.</summary>
     public async Task<CommandResponse> HandleChunkAsync(FileChunkPacket chunk, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(chunk.RequestId))
